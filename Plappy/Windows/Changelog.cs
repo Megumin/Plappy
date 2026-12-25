@@ -27,6 +27,7 @@ internal static class Changelog
             Entry("In GPose, Save places keeps where everyone stands with the animation."),
             Entry("In GPose, the cast stays as you pick another animation."),
             Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),
+            Entry("Fixed: A prop that comes with an animation could circle the player or move wrongly when the animation's mod wasn't switched on in Penumbra, or another mod used the same prop. The prop's own skeleton and motion were left out."),
             Entry("Fixed: Two people on the same Penumbra collection could both play the same role."),
             Entry("Fixed: The settings showed \"Picture taken at\" a hundred times too high (3500 % for 35 %)."),
             Entry("Fixed: When a partner left during an animation, someone else who took their place in the game could be redrawn or posed on your screen as it ended."),

@@ -102,14 +102,26 @@ internal static partial class OptionPick
         List<ModOption> Chosen(ModGroup group) => Current(current, group) is { } mine ? [.. group.Active(mine)] : [];
     }
 
-    /// <summary>The sounds, effects and props that go with one PAP of a mod: those of the option that has it, then the ones always on.</summary>
+    /// <summary>
+    /// The sounds, effects and props that go with one PAP of a mod: those of the option that has it, then what the author has on by default in
+    /// the other groups (a prop is often in a group of its own), then the ones always on.
+    /// </summary>
     /// <param name="file">The PAP's full path.</param>
     public static Dictionary<string, string> Extras(ModData mod, string root, string file)
     {
         var extra = new Dictionary<string, string>(StringComparer.Ordinal);
-        var owner = mod.Groups.SelectMany(group => group.Kind == GroupKind.Combining ? group.Containers : group.Options)
-            .FirstOrDefault(option => option.Files.Any(entry => string.Equals(Full(root, entry.Value), file, StringComparison.OrdinalIgnoreCase)));
-        foreach (var option in owner == null ? [mod.Default] : new[] { owner, mod.Default })
+        ModOption? owner = null;
+        ModGroup? ownerGroup = null;
+        foreach (var group in mod.Groups)
+            if ((group.Kind == GroupKind.Combining ? group.Containers : group.Options).FirstOrDefault(option =>
+                    option.Files.Any(entry => string.Equals(Full(root, entry.Value), file, StringComparison.OrdinalIgnoreCase))) is { } found)
+            {
+                (owner, ownerGroup) = (found, group);
+                break;
+            }
+        var others = mod.Groups.Select((group, i) => (Group: group, Index: i)).Where(row => row.Group != ownerGroup)
+            .OrderByDescending(row => row.Group.Priority).ThenByDescending(row => row.Index).SelectMany(row => row.Group.Active(row.Group.DefaultPicks()));
+        foreach (var option in (owner == null ? [] : new[] { owner }).Concat(others).Append(mod.Default))
             foreach (var (path, local) in option.Files)
                 if (IsExtra(path))
                     extra.TryAdd(path, Full(root, local));
@@ -224,14 +236,17 @@ internal static partial class OptionPick
     }
 
     /// <summary>
-    /// What an animation's timelines may use besides the body clip. Gear, bodies, faces and skeletons stay out: those would change the look,
-    /// not the animation.
+    /// What an animation's timelines may use besides the body clip. Gear, bodies, faces and the people's skeletons stay out: those would change
+    /// the look, not the animation.
     /// </summary>
     private static bool IsExtra(string path) => Path.GetExtension(path) switch
     {
         ".tmb" or ".scd" or ".avfx" or ".atex" => true,
         ".mdl" or ".mtrl" or ".tex" => path.StartsWith("vfx/", StringComparison.Ordinal) || path.StartsWith("chara/weapon/", StringComparison.Ordinal) ||
             path.StartsWith("bgcommon/", StringComparison.Ordinal),
+        // A prop is a weapon the timeline brings along, moved by its own skeleton and clip. With only its model put on, the game moves the
+        // mod's model with its own skeleton and motion for that weapon: a prop made from the Magic Trick emote's bird then circles the player.
+        ".sklb" or ".skp" or ".pap" or ".phyb" or ".eid" => path.StartsWith("chara/weapon/", StringComparison.Ordinal),
         _ => false,
     };
 

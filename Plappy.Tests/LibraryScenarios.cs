@@ -298,6 +298,24 @@ internal static class LibraryScenarios
         Same(@"C:\M\loud.scd", files.Extra["sound/hug.scd"], "a default-on option's sound over the base one");
         Same(1, files.Extra.Count, "no bodies among the extras");
         Same(@"C:\M\t\hug.pap", OptionPick.Files(mod, @"C:\M", role, elezenF, null, null)!.Main, "a tall body takes the tall option");
+
+        // A prop is a weapon the timeline brings along: its model and skeleton in a group of their own, its clip with the body's.
+        const string Prop = "chara/weapon/w1920";
+        var propped = Mod($$"""
+            { "FileVersion": 4, "Name": "Seat", "DefaultData": { "Files": { "chara/human/c0801/skeleton/base/b0001/skl_c0801b0001.sklb": "body.sklb" } }, "Groups": [
+              { "Name": "Core", "Type": "Multi", "DefaultSettings": 1, "Options": [ { "Name": "Prop", "Files": {
+                "{{Prop}}/obj/body/b0001/model/w1920b0001.mdl": "p\\\\prop.mdl", "{{Prop}}/skeleton/base/b0001/skl_w1920b0001.sklb": "p\\\\prop.sklb",
+                "chara/action/emote/sit.tmb": "p\\\\sit.tmb" } } ] },
+              { "Name": "Body", "Type": "Single", "Options": [
+                { "Name": "Standard", "Files": { {{Pap("emote/sit", "s\\\\sit.pap")}}, "{{Prop}}/animation/a0001/wp_common/resident/weapon.pap": "s\\\\weapon.pap" } } ] } ] }
+            """);
+        var seat = OptionPick.Files(propped, @"C:\M", new AnimRole { Mod = "Test Mod", Key = "emote/sit" }, miqoF, null, null)!;
+        Same(@"C:\M\p\prop.sklb", seat.Extra.GetValueOrDefault($"{Prop}/skeleton/base/b0001/skl_w1920b0001.sklb"), "a prop's skeleton goes with its model");
+        Same(@"C:\M\s\weapon.pap", seat.Extra.GetValueOrDefault($"{Prop}/animation/a0001/wp_common/resident/weapon.pap"), "and its own clip, from the option that has the body's");
+        Same(4, seat.Extra.Count, "the prop's three files and the timeline, not a person's skeleton");
+        var copied = OptionPick.Extras(propped, @"C:\M", @"C:\M\s\sit.pap");
+        Same(4, copied.Count, "for a partner's copy of the clip: the prop from its own group too");
+        Same(@"C:\M\p\prop.mdl", copied.GetValueOrDefault($"{Prop}/obj/body/b0001/model/w1920b0001.mdl"), "for a partner's copy: the prop's model");
         Same(@"C:\M\s\hug.pap", OptionPick.Files(mod, @"C:\M", role, Race.Of("c1701")!, null, new Dictionary<string, List<string>> { ["Body"] = ["Tall"] })!.Main, "a fitting name over what is on in the collection");
         role.Options["Body"] = ["Tall"];
         Same(@"C:\M\t\hug.pap", OptionPick.Files(mod, @"C:\M", role, miqoF, null, null)!.Main, "a fixed option wins");
