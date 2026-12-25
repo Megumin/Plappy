@@ -18,7 +18,7 @@ internal static class Changelog
             Highlight("In GPose, pick who plays each role: you, anyone in the scene, or a partner Plappy adds. You don't have to take a role yourself."),
             Highlight("New partners in GPose: a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Set up presets in the settings. Presets from Instant Edit are listed too."),
             Highlight("Partners stay in GPose when an animation ends, and the next one uses them again. Remove them in the Partners list under Play here, or leave GPose."),
-            Entry("Moving someone with a posing plugin while an animation plays is kept. Moving the first role moves the whole group."),
+            Entry("The Move button works in GPose too: pick anyone in the animation and drag them. Moving someone with a posing plugin is kept as well. Moving the first role moves the whole group."),
             Entry("In GPose, Save places keeps where everyone stands with the animation."),
             Entry("In GPose, the cast stays as you pick another animation."),
             Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),

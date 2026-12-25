@@ -180,7 +180,7 @@ internal sealed partial class LibraryWindow
             if (Ui.GhostIconButton("forget-places", FontAwesomeIcon.Trash, "Forget them"))
                 director.ForgetLineUp(animation.Id);
         }
-        if (playing && Ui.IconTextButton(FontAwesomeIcon.Save, "Save places", "Keeps where everyone stands now with this animation in GPose. Move them with your posing plugin first."))
+        if (playing && Ui.IconTextButton(FontAwesomeIcon.Save, "Save places", "Keeps where everyone stands now with this animation in GPose. Move them first, with the Move button or a posing plugin."))
             director.SaveLineUp();
     }
 

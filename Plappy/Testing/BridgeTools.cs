@@ -68,10 +68,12 @@ internal sealed unsafe class BridgeTools : IDisposable
               "search": { "type": "string", "description": "Part of the name; case doesn't matter." },
               "limit": { "type": "integer", "description": "The most to list. Default 20." } } } },
           { "name": "plappy_gpose",
-            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work).",
-            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own"] },
+            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by.",
+            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own", "move"] },
             "inputSchema": { "type": "object", "properties": {
-              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own"], "description": "Default state." },
+              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own", "move"], "description": "Default state." },
+              "person": { "type": "integer", "description": "move: whom, counted from 0 in the order the animation's people are placed (state's playing.people)." },
+              "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" },
               "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own: the partner's id from state." },
               "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, copy_target, preset:<guid> or mcdf:<full path>." },
               "source": { "type": "string", "description": "add: copy_you, copy_target, preset:<guid> or mcdf:<full path>." } } } },
@@ -146,7 +148,7 @@ internal sealed unsafe class BridgeTools : IDisposable
         inGPose = client.IsGPosing,
         you = director.YourIndex(),
         target = director.Target(),
-        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId },
+        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index }) },
         castProblem = cast.Problem,
         partners = cast.Actors.Select(Partner),
         scene = Enumerable.Range(200, 40).Select(Actor).OfType<object>(),
@@ -238,6 +240,12 @@ internal sealed unsafe class BridgeTools : IDisposable
                 break;
             case "own":
                 return new { collection = cast.Own(Added(arguments)) };
+            case "move":
+                var who = Number(arguments, "person") ?? throw new ArgumentException("person is missing.");
+                if (director.DrawnInGroup(who) is not { } drawn)
+                    return new { problem = director.MoveProblem ?? $"The animation has no person {who}.", state = State() };
+                director.MoveInGroup(who, drawn.At + new Vector3(Part(arguments, "x"), Part(arguments, "y"), Part(arguments, "z")), drawn.Yaw + Part(arguments, "turn"));
+                return new { problem = (string?)null, state = State() };
             case var other:
                 throw new ArgumentException($"plappy_gpose has no action '{other}'.");
         }
@@ -375,6 +383,8 @@ internal sealed unsafe class BridgeTools : IDisposable
 
     private static int? Number(JsonObject arguments, string name) => arguments[name] is not JsonValue value ? null
         : value.TryGetValue<int>(out var number) || value.TryGetValue<string>(out var text) && int.TryParse(text, out number) ? number : null;
+
+    private static float Part(JsonObject arguments, string name) => arguments[name] is JsonValue value && value.TryGetValue<double>(out var number) ? (float)number : 0;
 
     private static Guid Id(string text) => Guid.TryParse(text, out var id) && id != Guid.Empty ? id : throw new ArgumentException($"'{text}' is no guid.");
 

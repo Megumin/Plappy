@@ -154,13 +154,10 @@ internal sealed partial class LibraryWindow : ToolWindow
                 return;
             }
             ImGui.SameLine();
-            if (!inGPose())
-            {
-                if (Ui.IconTextButton(FontAwesomeIcon.ArrowsAlt, "Move"))
-                    openPosition();
-                Ui.Tooltip("Move and turn your character, and keep it with this animation.");
-                ImGui.SameLine();
-            }
+            if (Ui.IconTextButton(FontAwesomeIcon.ArrowsAlt, "Move"))
+                openPosition();
+            Ui.Tooltip(inGPose() ? "Move and turn anyone in this animation." : "Move and turn your character, and keep it with this animation.");
+            ImGui.SameLine();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(director.Title ?? string.Empty);
             if (director.Status.Length > 0)

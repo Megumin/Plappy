@@ -24,7 +24,7 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 
 - **Library:** moving previews, favorites, categories and search. Plappy guesses which files belong together; what it gets wrong you can set by hand.
 - **With others:** pick an animation and the roles, and it starts for everyone at the same moment.
-- **In GPose:** pick who plays each role: you, anyone in the scene, or a partner Plappy adds. A new partner is a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Partners stay until you remove them or leave GPose. Move them with a posing plugin, and **Save places** keeps where everyone stands with the animation.
+- **In GPose:** pick who plays each role: you, anyone in the scene, or a partner Plappy adds. A new partner is a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Partners stay until you remove them or leave GPose. Move them with the **Move** button or a posing plugin, and **Save places** keeps where everyone stands with the animation.
 - **DPS:** an animation can start Slappy & Grabby's DPS and end it when it ends. Plappy picks who gives and who receives, or you set it under **Edit roles**.
 - **Position:** move and turn your character with a gizmo, and save the spot with the animation.
 

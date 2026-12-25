@@ -5,7 +5,10 @@ using Plappy.Game;
 
 namespace Plappy.Windows;
 
-/// <summary>Arrows, planes and a ring on your own character, which move and turn them with Simple Heels.</summary>
+/// <summary>
+/// Arrows, planes and a ring on your own character, which move and turn them with Simple Heels; in GPose on one of the animation's people, who
+/// is moved as a posing plugin would.
+/// </summary>
 internal sealed class PositionGizmo(Director director)
 {
     private const int Id = 0x504C, NoId = -1;
@@ -18,9 +21,12 @@ internal sealed class PositionGizmo(Director director)
     // Where the drag has it: ImGuizmo goes on from its own last matrix, not from the character, who follows a frame later.
     private Matrix4x4? held;
 
+    /// <summary>In GPose, which of the animation's people it is on.</summary>
+    public int Who { get; set; }
+
     public void Draw()
     {
-        if (director.MoveProblem != null || director.Drawn() is not { } you || GameCamera.Read() is not { } camera)
+        if (director.MoveProblem != null || (director.Grouped ? director.DrawnInGroup(Who) : director.Drawn()) is not { } you || GameCamera.Read() is not { } camera)
         {
             End();
             return;
@@ -68,8 +74,13 @@ internal sealed class PositionGizmo(Director director)
             return;
         }
         held = matrix;
-        if (moved)
-            director.MoveTo(matrix.Translation - Raised, MathF.Atan2(matrix.M31, matrix.M33));
+        if (!moved)
+            return;
+        var (at, yaw) = (matrix.Translation - Raised, MathF.Atan2(matrix.M31, matrix.M33));
+        if (director.Grouped)
+            director.MoveInGroup(Who, at, yaw);
+        else
+            director.MoveTo(at, yaw);
     }
 
     /// <summary>Lets go when it is no longer drawn, also in the middle of a drag.</summary>

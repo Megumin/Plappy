@@ -28,10 +28,37 @@ internal sealed unsafe partial class Director
 
     private bool Joined => session is { Host: false } && stage != null;
 
-    /// <summary>Why you can't be moved now, or null.</summary>
-    public string? MoveProblem => !heels.Ready ? "Moving yourself needs Simple Heels."
-        : client.IsGPosing ? "In GPose, move your character with your posing plugin."
+    /// <summary>Why nobody can be moved now, or null.</summary>
+    public string? MoveProblem => client.IsGPosing ? Grouped ? null : "Play an animation in GPose first. Then everyone in it can be moved here."
+        : !heels.Ready ? "Moving yourself needs Simple Heels."
         : Blocked() ?? (Movable(player.At(0)) ? null : "Simple Heels can only move you in a looping emote, or while you sit or lie down.");
+
+    /// <summary>Whether an animation plays in GPose, whose people are moved one by one instead of you with Simple Heels.</summary>
+    public bool Grouped => client.IsGPosing && kind == Kind.GPose && startedOn && stage != null && group != null;
+
+    /// <summary>Those of the animation that plays in GPose, each with their role; the first is the one the others stand by.</summary>
+    public IReadOnlyList<string> GroupNames => Grouped && group is { } playing
+        ? [.. stage!.People.Zip(playing.Order, (person, role) => $"{playing.Animation.Roles[role].Name}: {person.Name}")] : [];
+
+    /// <summary>Whether places are kept for the animation that plays in GPose.</summary>
+    public bool HasSavedLineUp => group is { } playing && library.Note(playing.Animation.Id) is { Places.Count: > 0 };
+
+    /// <summary>Where one of them is drawn.</summary>
+    public (Vector3 At, float Yaw)? DrawnInGroup(int who) =>
+        Grouped && who >= 0 && who < stage!.People.Count && Stage.Place(player.At(stage.People[who].Index), out var yaw) is { } at ? (at, yaw) : null;
+
+    /// <summary>
+    /// Has one of them drawn there, as a posing plugin would. <see cref="Position"/> does the rest: the first takes the others along, and for
+    /// anyone else it is their spot from now on.
+    /// </summary>
+    public void MoveInGroup(int who, Vector3 at, float yaw)
+    {
+        if (DrawnInGroup(who) == null)
+            return;
+        var character = player.At(stage!.People[who].Index);
+        // Without the height Simple Heels has on them, which it puts back on.
+        PartnerSpawner.Move(character, at - (Vector3)character->GameObject.DrawOffset, yaw);
+    }
 
     /// <summary>Whether the animation that plays is one of your library's, so a place can be kept with it.</summary>
     public bool CanSave => startedOn && entry != null;
@@ -48,7 +75,7 @@ internal sealed unsafe partial class Director
     /// <summary>Has you drawn there from now on; <see cref="MoveDone"/> once you stay.</summary>
     public void MoveTo(Vector3 at, float yaw)
     {
-        if (MoveProblem != null)
+        if (MoveProblem != null || client.IsGPosing)
             return;
         var you = player.At(0);
         Vector3 stands = you->GameObject.Position;
