@@ -5,6 +5,9 @@ namespace Plappy.Windows;
 /// <summary>What plays, as the playing view and the dock show it. Plain data that the window fills each frame, so they can be drawn with made-up data too.</summary>
 internal sealed class PlayingState
 {
+    /// <summary>Whether an animation plays, or one of the playlist's is about to. If not, the dock is there for the playlist alone.</summary>
+    public bool Plays { get; set; } = true;
+
     public string Title { get; set; } = string.Empty;
 
     /// <summary>Who plays, in one line, with their roles where they are known.</summary>
@@ -26,6 +29,9 @@ internal sealed class PlayingState
     /// <summary>Why the speed can't be set, or null.</summary>
     public string? SpeedProblem { get; set; }
 
+    /// <summary>What there is to know about the speeds it can have, or null.</summary>
+    public string? SpeedNote { get; set; }
+
     /// <summary>Whether another plugin sets the pace right now.</summary>
     public bool PacedElsewhere { get; set; }
 
@@ -46,6 +52,8 @@ internal sealed class PlayingState
     public bool Handles { get; set; }
 
     public SlappyState Slappy { get; } = new();
+
+    public QueueState Queue { get; init; } = new();
 }
 
 /// <summary>What the user did in the playing view or the dock in one frame.</summary>
@@ -83,8 +91,13 @@ internal struct PlayingActions
     /// <summary>A new speed for Slappy's DPS, 0 to 4.</summary>
     public float? DpsSpeed;
 
-    /// <summary>One of Slappy's heart buttons was pressed: 0 climax, 1 cum or squirt, 2 clean up, 3 push out.</summary>
-    public int? Heart;
+    /// <summary>
+    /// One of Slappy's heart buttons was pressed: 0 climax, 1 cum or squirt, 2 clean up, 3 push out. With the two who are picked (object
+    /// indices), whom it is for in GPose.
+    /// </summary>
+    public (int Button, int Giver, int Receiver)? Heart;
+
+    public QueueActions Queue;
 
     /// <summary>Does what was asked about which window is shown.</summary>
     public readonly void Switch(ViewSwitch views)

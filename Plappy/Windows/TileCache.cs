@@ -33,12 +33,15 @@ internal sealed class TileCache<T>(Func<string, bool, Task<T?>> load, int loadin
         picture.Used = frame;
         if (picture.Wrap == null && !picture.None && picture.Reading == null && reading.Count < loading)
         {
-            picture.Reading = Task.Run(() => load(path, pose));
+            picture.Reading = Read(path, pose);
             reading.Add(picture);
             LetGo(frame);
         }
         return picture.Wrap;
     }
+
+    // By itself: what a lambda needs is made at the start of the method it is in, whether it is come to or not.
+    private Task<T?> Read(string path, bool pose) => Task.Run(() => load(path, pose));
 
     /// <summary>Forgets <paramref name="path"/>'s picture, so it loads again.</summary>
     public void Forget(string path)

@@ -14,6 +14,8 @@ internal static class ViewSwitchScenarios
     {
         private readonly ViewSwitch views;
         private int heart;
+        // For how many frames a partner's next one is still waited for.
+        private int waits;
 
         public Screen(bool open, bool folded = false)
         {
@@ -49,7 +51,7 @@ internal static class ViewSwitchScenarios
         public Screen Frame(int count = 1)
         {
             for (; count > 0; count--)
-                views.Frame(Plays);
+                views.Frame(Plays || waits-- > 0);
             return this;
         }
 
@@ -64,7 +66,14 @@ internal static class ViewSwitchScenarios
 
         public Screen End()
         {
-            Plays = false;
+            (Plays, waits) = (false, 0);
+            return Frame();
+        }
+
+        /// <summary>A partner left for the next one, whose invitation comes within <paramref name="frames"/> or not at all.</summary>
+        public Screen Switching(int frames = 100)
+        {
+            (Plays, waits) = (false, frames);
             return Frame();
         }
 
@@ -219,6 +228,32 @@ internal static class ViewSwitchScenarios
         Shows("panel", screen.Command(), "what was last counts for one animation only");
 
         Shows("panel", new Screen(true).Started().Another(), "another one that didn't come from the library leaves the panel");
+    }
+
+    /// <summary>A partner switches to theirs: nothing plays until their invitation is there, but it is about to.</summary>
+    public static void Partner()
+    {
+        var open = new Screen(true).Started().Switching();
+        Shows("panel", open, "the library was open at the start: the panel stays");
+        Shows("panel", open.Frame(50), "as long as it takes");
+        Shows("panel", open.Start(), "the next one starts, without the heart");
+        Shows("panel", open.Frame(100), "and nothing more comes");
+        Shows("library", open.End(), "the library is back after the last one");
+
+        var command = new Screen(false).Started().Command().Switching();
+        Shows("panel", command.Frame(50), "only the panel was opened: it stays");
+        Shows("panel", command.Started(), "also as the next one starts");
+        Shows("none", command.End(), "and no library after it");
+
+        var dock = new Screen(true).Started().Library().Switching();
+        Shows("library", dock.Started(), "the library with the dock stays too");
+        Shows("none", new Screen(true).Started().Hide().Switching().Started(), "and what was hidden stays so");
+
+        Shows("library", new Screen(true).Started().Switching().Frame(100), "it never came: the panel closes, and the library is back as after any end");
+        var late = new Screen(false).Started().Command().Switching().Frame(100);
+        Shows("none", late, "with only the panel opened there is no library to come back");
+        Shows("none", late.Started(), "nor does anything open for one that comes later");
+        Shows("library", new Screen(true).Started().Switching().End(), "Stop doesn't wait for it");
     }
 
     /// <summary>The picture job plays all animations in turn, which counts as nothing playing.</summary>

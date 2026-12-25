@@ -75,6 +75,9 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
     /// <summary>How many more entries someone has than there was room to tell.</summary>
     public int More(string owner) => director.OthersQueues.FirstOrDefault(other => other.Uid == owner) is { } told ? Math.Max(0, told.Count - told.Entries.Count) : 0;
 
+    /// <summary>What one of your entries plays, or null: the others don't tell that of theirs.</summary>
+    public PlayRequest? Request(string id) => own.Find(one => one.Entry.Id == id)?.Request;
+
     /// <summary>Adds an entry at the end; why not, or null. A copy of your target will be of whoever that is now.</summary>
     public string? Add(PlayRequest request, string title, int wait)
     {

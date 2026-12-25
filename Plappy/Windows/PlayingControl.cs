@@ -14,40 +14,58 @@ internal sealed class PlayingControl
     private const float Pace = .5f, Slowly = .25f;
     // How far someone's place may be ahead of where they are drawn: it is stopped at the end of what Simple Heels reaches, or a frame late.
     private const float Ahead = .3f;
+    // How long it is shown why a DPS didn't start or end, in milliseconds.
+    private const long RefusedFor = 7000;
 
     private readonly Director director;
-    private readonly SlappyLink slappy;
+    private readonly SlappyPanel slappy;
     private readonly PictureJob job;
     private readonly PositionWindow position;
+    private readonly QueueControl queue;
     private ViewSwitch? views;
+    // What of the playlist's starts, and what the panel is headed meanwhile.
+    private (string? Of, string Title) starting = (null, string.Empty);
 
     // For whom the names were made, and when they are looked at again.
     private (string? Title, int People, bool Group) castFor;
     private long nextCast;
     // When it is looked at again whether the speed can be set and who sets the pace, which goes through everyone each time.
     private long nextPace;
+    private bool paced;
+    // When a DPS didn't start or end.
+    private long refused;
     // Who is moved, and to where: they are drawn there only a frame later. With the animation and how far it was, for another one can take its place.
     private (int Who, Vector3 At, float Yaw, string? Animation, double Elapsed)? held;
     // Whether what is held was for the animation before, and has to be let go first.
     private bool spent;
 
-    public PlayingControl(Director director, SlappyLink slappy, PictureJob job, PositionWindow position)
+    public PlayingControl(Director director, SlappyPanel slappy, PictureJob job, PositionWindow position, QueueControl queue)
     {
-        (this.director, this.slappy, this.job, this.position) = (director, slappy, job, position);
+        (this.director, this.slappy, this.job, this.position, this.queue) = (director, slappy, job, position, queue);
+        State = new PlayingState { MinSpeed = Director.MinSpeed, MaxSpeed = Director.MaxSpeed, Queue = queue.State };
         Panel = new PlayingWindow("Plappy: now playing###plappy-playing", LibraryWindow.Id, State, Curtain, Act);
     }
 
-    public PlayingState State { get; } = new() { MinSpeed = Director.MinSpeed, MaxSpeed = Director.MaxSpeed };
+    public PlayingState State { get; }
 
     public Curtain Curtain { get; } = new();
 
     public PlayingWindow Panel { get; }
 
-    /// <summary>Whether an animation plays that isn't one of the picture job's, which plays them all in turn.</summary>
+    /// <summary>
+    /// Whether an animation plays that isn't one of the picture job's, which plays them all in turn. From one of the playlist's to the next
+    /// it goes on, also while nothing does for a moment.
+    /// </summary>
     public bool Plays => views is { Plays: true };
 
+    /// <summary>Whether the library has the dock: for what plays, or for a playlist that waits to be started.</summary>
+    public bool Docked => Plays || State.Queue.Items.Count > 0 && !job.Running;
+
     /// <summary>Whether a window is open that shows how it goes, also how it ended.</summary>
-    public bool Seen => views is { Seen: true } || Panel.IsOpen && director.Active;
+    public bool Seen => views is { Seen: true } || Panel.IsOpen && (director.Active || Coming != null);
+
+    /// <summary>What starts next with nothing playing, of the user's playlist or a partner's, or null.</summary>
+    private string? Coming => queue.Starting ?? director.SwitchingTo;
 
     /// <summary>The window that <see cref="Panel"/> takes turns with.</summary>
     public void Attach(ToolWindow library) => views = new ViewSwitch(new ViewPair(library, Panel, Curtain));
@@ -64,15 +82,19 @@ internal sealed class PlayingControl
     /// <summary>Every frame before the windows are drawn, also while they are closed.</summary>
     public void Frame()
     {
-        views?.Frame(director.Active && !job.Running);
+        views?.Frame((director.Active || Coming != null) && !job.Running);
         // A jump back is the same animation from the start; its time can also be put right by a little.
         if (held is { } it && (it.Animation != director.PlayingId || director.Elapsed < it.Elapsed - 1))
         {
             LetGo();
             spent = true;
         }
+        queue.Fill();
+        State.Plays = Plays;
         if (Plays)
             Fill();
+        if (Plays && Panel.IsOpen && Panel.View.ShowsSlappy)
+            FillSlappy();
     }
 
     public void Act(in PlayingActions did)
@@ -82,6 +104,7 @@ internal sealed class PlayingControl
             LetGo();
             spent = false;
         }
+        queue.Act(did.Queue);
         // A window can still be there for the rest of a frame after the end.
         if (!Plays)
             return;
@@ -99,8 +122,26 @@ internal sealed class PlayingControl
         if (did.Handles)
             position.Toggle();
         position.Do(did.Place);
+        if (did.Dps is var (giver, receiver, spot))
+            (State.Slappy.Refused, refused) = (slappy.Toggle(giver, receiver, spot), Environment.TickCount64);
+        if (did.DpsSpeed is { } pace)
+            slappy.SetSpeed(pace);
+        if (did.Heart is var (button, gives, receives))
+            slappy.Press(button, gives, receives);
         if (did.Held && !spent)
             Move(did);
+    }
+
+    /// <summary>Slappy's section, only while it is there to be seen: Slappy has to work this out each time it is asked.</summary>
+    private void FillSlappy()
+    {
+        slappy.Look();
+        var state = State.Slappy;
+        (state.Available, state.DpsOn, state.Problem, state.Posed) = (slappy.Available, slappy.DpsOn, slappy.Problem, slappy.Posed);
+        // The lists are made anew with every answer and not changed after.
+        (state.People, state.Running, state.Speed, state.Hearts) = (slappy.People, slappy.Running, slappy.Speed, slappy.Hearts);
+        if (state.Refused != null && Environment.TickCount64 - refused >= RefusedFor)
+            state.Refused = null;
     }
 
     private void Fill()
@@ -118,18 +159,24 @@ internal sealed class PlayingControl
         State.Title = director.Title ?? string.Empty;
         State.Elapsed = director.Started ? director.Elapsed : null;
         (State.Status, State.StatusIsProblem) = (director.Status, director.StatusIsProblem);
+        // Nothing plays between two of the playlist's, and what the director last said was about the one before.
+        if (!director.Active && Coming is { } next)
+        {
+            if (starting.Of != next)
+                starting = (next, $"Starting {next}");
+            (State.Title, State.Cast, State.Status, State.StatusIsProblem) = (starting.Title, string.Empty, string.Empty, false);
+        }
         State.Who = group ? position.Who : 0;
         State.MoveProblem = director.MoveProblem;
         State.Places = position.Places;
         State.Handles = position.IsOpen;
         State.Speed = director.Speed;
-        if (Environment.TickCount64 >= nextPace)
+        if (Environment.TickCount64 >= nextPace || paced != director.Started)
         {
-            nextPace = Environment.TickCount64 + 200;
-            (State.SpeedProblem, State.PacedElsewhere) = (director.SpeedProblem, director.PacedElsewhere);
+            (nextPace, paced) = (Environment.TickCount64 + 200, director.Started);
+            (State.SpeedProblem, State.PacedElsewhere) = (director.Active ? director.SpeedProblem : "The animation hasn't started yet.", director.PacedElsewhere);
+            (State.MinSpeed, State.SpeedNote) = (director.SlowestNow, director.SpeedNote);
         }
-        // Slappy can't be told anything from here yet, so the rest of its section stays off.
-        State.Slappy.DpsOn = slappy.DpsOn;
         if ((held is { } now ? now.Yaw : Drawn(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
         {
             var looks = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));

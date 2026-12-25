@@ -37,6 +37,14 @@ internal sealed partial class LibraryWindow : ToolWindow
     private readonly PositionWindow position;
     private readonly PlayingControl playing;
     private readonly PlayingDock dock = new();
+    private readonly Starter starter;
+    private readonly QueueControl queue;
+    private readonly PlaylistBook playlists;
+    private readonly PlaylistsPopup playlistsPopup = new();
+    private readonly Func<string, Guid, string?> nameProblem;
+    // Those that fly as an animation goes into the playlist, and the timer the next one gets.
+    private readonly HeartParticles pops = new();
+    private int queueWait = 120;
     private readonly Action openSettings;
     private readonly FileDialogManager dialogs = new();
 
@@ -64,11 +72,12 @@ internal sealed partial class LibraryWindow : ToolWindow
     private string note = string.Empty;
 
     public LibraryWindow(Configuration config, Action saveConfig, SettingsWindow settings, PositionWindow position, ChangelogWindow changelog, LibraryStore library, ModLibrary mods, Director director, Cast cast, PresetBook presets,
-        SlappyLink slappy, PenumbraLink penumbra, WireMaker wires, Pictures pictures, PictureJob job, PlayingControl playing, Func<bool> inGPose, IPluginLog log) : base(Id)
+        SlappyLink slappy, PenumbraLink penumbra, WireMaker wires, Pictures pictures, PictureJob job, PlayingControl playing, Starter starter, QueueControl queue, PlaylistBook playlists,
+        Func<bool> inGPose, IPluginLog log) : base(Id)
     {
         (this.config, this.saveConfig, this.library, this.mods, this.director, this.slappy, this.penumbra) = (config, saveConfig, library, mods, director, slappy, penumbra);
         (this.wires, this.pictures, this.job, this.inGPose, this.position) = (wires, pictures, job, inGPose, position);
-        (this.cast, this.presets) = (cast, presets);
+        (this.cast, this.presets, this.starter, this.queue, this.playlists, nameProblem) = (cast, presets, starter, queue, playlists, playlists.NameProblem);
         openSettings = () =>
         {
             settings.IsOpen = true;
@@ -115,7 +124,7 @@ internal sealed partial class LibraryWindow : ToolWindow
         }
         DrawPlaying();
         var height = ImGui.GetContentRegionAvail().Y;
-        if (playing.Plays)
+        if (playing.Docked)
         {
             DrawPanes(height - PlayingDock.Height - ImGui.GetStyle().ItemSpacing.Y);
             var did = new PlayingActions();
@@ -168,7 +177,10 @@ internal sealed partial class LibraryWindow : ToolWindow
             saveConfig();
         ImGui.SameLine(0, 0);
         if (Pane("##plappy-details", new Vector2(0, height), new Vector2(4) * scale))
+        {
             DrawDetails(animation);
+            pops.Draw(ImGui.GetWindowDrawList(), ImGui.GetWindowPos(), ImGui.GetWindowPos() + ImGui.GetWindowSize());
+        }
         ImGui.EndChild();
     }
 
@@ -196,6 +208,9 @@ internal sealed partial class LibraryWindow : ToolWindow
         }
         if (director is { Active: false, Status.Length: > 0, StatusIsProblem: true })
             Notice.Draw(Severity.Warning, director.Status);
+        // With the dock it is there.
+        if (!playing.Docked && queue.State.Notice is var (news, problem))
+            Notice.Draw(problem ? Severity.Warning : Severity.Info, news);
     }
 
     private void DrawSidebar()
@@ -307,12 +322,18 @@ internal sealed partial class LibraryWindow : ToolWindow
             note = job.Start(shown.Where(each => each.Roles.Count > 1 && library.Note(each.Id)?.Picture == null).Select(each => each.Id)) ?? string.Empty;
         if (Tool("move", FontAwesomeIcon.ArrowsAlt, "Move your character"))
             position.Toggle();
+        if (Tool("playlists", FontAwesomeIcon.List, "Playlists"))
+        {
+            queue.Take();
+            ImGui.OpenPopup("##playlists");
+        }
         if (Tool("refresh", FontAwesomeIcon.Sync, "Look through your mods again"))
             mods.Changed();
         ImGui.SameLine(0, 8 * scale);
         var before = search;
         SearchPill.Draw("##plappy-search", ref search, searchHint);
         SwitchForSearch(before);
+        DrawPlaylists();
         if (note.Length > 0)
             Notice.Draw(Severity.Warning, note);
         else if (!job.Running && job.Message.Length > 0)

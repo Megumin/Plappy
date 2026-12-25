@@ -50,7 +50,8 @@ internal static class Chip
     }
 
     /// <summary>The width one that fits its label takes.</summary>
-    public static float Width(string label) => ImGui.CalcTextSize(label).X + 22 * Theme.Current.Metrics.Scale;
+    public static float Width(string label, FontAwesomeIcon? icon = null) =>
+        ImGui.CalcTextSize(label).X + 22 * Theme.Current.Metrics.Scale + (icon is { } shown ? Paint.IconSize(shown).X + 6 * Theme.Current.Metrics.Scale : 0);
 
     /// <summary>Two choices side by side as wide as the item width, with a pill that slides to the one that is on. True when it flipped.</summary>
     public static bool Switch(string id, ref bool second, string one, string other, Vector4 oneColour, Vector4 otherColour, bool enabled = true)

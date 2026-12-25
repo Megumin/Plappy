@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Plappy.Sync;
 
 namespace Plappy.Library;
@@ -7,9 +8,19 @@ namespace Plappy.Library;
 /// One entry of a saved playlist: the animation, the seconds its timer runs, and the role each row of people takes, the first row being you.
 /// Who the others are is picked when it is loaded.
 /// </summary>
-internal sealed record PlaylistEntry(string AnimationId, int Wait, int[] Seats)
+/// <param name="Alone">
+/// Only you play it, in the first seat's role, though it has more. It is only in the file when it is so. A Plappy from before it takes the
+/// entry for one with partners.
+/// </param>
+/// <param name="People">
+/// Which of the playlist's people each seat is for, going up; 0 is you. Null, and not in the file, when they are simply the first ones. A Plappy
+/// from before it goes by that for every entry.
+/// </param>
+internal sealed record PlaylistEntry(string AnimationId, int Wait, int[] Seats, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Alone = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int[]? People = null)
 {
-    public bool Equals(PlaylistEntry? other) => other != null && AnimationId == other.AnimationId && Wait == other.Wait && Seats.SequenceEqual(other.Seats);
+    public bool Equals(PlaylistEntry? other) => other != null && AnimationId == other.AnimationId && Wait == other.Wait && Seats.SequenceEqual(other.Seats) && Alone == other.Alone &&
+        (People ?? []).SequenceEqual(other.People ?? []);
 
     public override int GetHashCode() => HashCode.Combine(AnimationId, Wait, Seats.Length);
 }
@@ -39,6 +50,9 @@ internal sealed class PlaylistBook(string path)
 
     /// <summary>Why the saved file couldn't be read whole (it is then kept beside the new one), or written.</summary>
     public string? Problem { get; private set; }
+
+    /// <summary>Whether the last change is in the file. A <see cref="Problem"/> can also be about how it was read.</summary>
+    public bool Saved => !unread && !unsaved;
 
     public void Load()
     {
@@ -138,7 +152,8 @@ internal sealed class PlaylistBook(string path)
 
         // Everyone takes a role of their own.
         static bool Sound(PlaylistEntry entry) => entry is { AnimationId.Length: > 0, Wait: >= 0 and <= ToldQueue.MaxWait, Seats.Length: > 0 and <= RoleGuess.MaxRoles } &&
-            entry.Seats.Order().SequenceEqual(Enumerable.Range(0, entry.Seats.Length));
+            entry.Seats.Order().SequenceEqual(Enumerable.Range(0, entry.Seats.Length)) &&
+            (entry.People is not { } people || people.Length == entry.Seats.Length && people[0] >= 0 && people[^1] < int.MaxValue && people.Zip(people.Skip(1)).All(two => two.First < two.Second));
     }
 
     /// <summary>Before a change: a file that couldn't be read at first (another program had it) is read now, with what was changed since put over it.</summary>

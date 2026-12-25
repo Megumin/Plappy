@@ -86,6 +86,11 @@ internal static class SlappyPanelScenarios
         Check(!panel.Press(1, 205, -1) && !panel.Press(3, 201, 205) && !panel.Press(7, 201, 202) && slappy.Asked.Count == 0, "nobody outside the animation, and no other button");
         Check(!panel.Press(2, 205, 202) && panel.Press(1, 205, 202) && panel.Press(2, -1, 200) && panel.Press(2, 200, 205), "the one of the two who is in it is enough");
         Check(slappy.Asked.SequenceEqual(["clean 202", "climax 202", "clean 200", "clean 200"]), "and only they are asked");
+
+        (_, slappy, panel) = Play(true, You(200));
+        Check(panel is { Hearts: 14, Problem: "Nobody else is in this animation." }, "alone there is no DPS, but the rest of the heart");
+        Check(panel.Press(1, 200, 200) && panel.Press(2, 200, 200) && panel.Press(3, 200, 200), "for one who is both");
+        Check(slappy.Asked.SequenceEqual(["climax 200", "clean 200", "push 200"]), "who is asked once each time");
     }
 
     public static void Refused()

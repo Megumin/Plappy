@@ -98,6 +98,13 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     public bool Active => stage != null || casting != null;
 
+    // What the partner who left goes on to, and until when their invitation is waited for: as long as SpeedCarry waits for it.
+    private const long SwitchWait = 30_000;
+    private (string Title, long Until)? switching;
+
+    /// <summary>What a partner who left is switching to, while nothing plays and their invitation is still to come; else null.</summary>
+    public string? SwitchingTo => !Active && switching is { } next && Now < next.Until ? next.Title : null;
+
     public bool Started => startedOn;
 
     public bool Shared => session != null;
@@ -615,6 +622,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private void Start(Kind how, string title)
     {
         Run++;
+        switching = null;
         carry.Begin(Now);
         kind = how;
         Title = title;
@@ -1206,6 +1214,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 var over = AsGoodAsOver(now);
                 var next = session.Next(uid, over, now);
                 Finish(next != null ? $"Switching to {PlayQueue.Named(next)}." : string.Empty, over: over, follows: next != null || over && Watching);
+                switching = next != null ? (PlayQueue.Named(next), now + SwitchWait) : null;
             }
             return;
         }
@@ -1217,6 +1226,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (Refusal() is var (here, there))
         {
             invitations.Over(host.Session);
+            switching = null;
             // Said only while nothing else is: Slappy tells one thing at a time.
             if (session == null && Send(PairPacket.Write(new JoinPacket(host.Session, JoinStage.Failed, there) { Can = Can.All }), [uid], host.Session, host.Name) == null)
                 relayUntil = now + FailureShown;
@@ -1297,6 +1307,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         Stops++;
         // Also between two, with nothing left to end.
         carry.Forget();
+        switching = null;
         Finish(string.Empty);
     }
 

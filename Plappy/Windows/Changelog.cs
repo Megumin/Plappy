@@ -20,6 +20,8 @@ internal static class Changelog
             Highlight("Partners stay in GPose when an animation ends, and the next one uses them again. Remove them in the Partners list under Play here, or leave GPose."),
             Highlight("A new look: animation tiles as cards that light up under the mouse, a heart on the one that plays, a softer sidebar and search, and the details in cards."),
             Highlight("While an animation plays, a small control panel takes the library's place: stop, speed, and a pad, a lever and a dial to move and turn people. It keeps its own spot on screen, and the library comes back when the animation ends."),
+            Highlight("A playlist: queue animations with a timer each, and the next one starts as the running animation loops, not in the middle. Everyone taking part can add to it. Build one with nothing playing too, and save playlists to use again."),
+            Highlight("The control panel has Slappy & Grabby's controls: start and end a DPS between two people, set the DPS speed, and press the heart's buttons. This needs Slappy & Grabby's next version."),
             Highlight("Speed: a running animation can play at 25 % to 200 %. With partners, everyone needs this version."),
             Highlight("Roles are picked with sliders: everyone has one, and dragging it onto a role moves whoever was there out of the way."),
             Entry("An emote that plays once can be sped up but not slowed down: the game ends it after its usual length."),

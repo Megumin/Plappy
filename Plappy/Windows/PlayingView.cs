@@ -14,20 +14,30 @@ internal sealed class PlayingView
 {
     // At 100 %: how far the lines come up as the view appears, and the pad's height.
     private const float Rise = 14, Pad = 88;
+    // How many seconds into an animation what its start had to say gives way to the playlist's next.
+    private const double News = 12;
+    private const int Move = 0, Slappy = 1, Playlist = 2;
 
-    private static readonly (string Name, FontAwesomeIcon Icon)[] Sections = [("Move", FontAwesomeIcon.ArrowsAlt), ("Slappy", FontAwesomeIcon.Heart)];
+    private static readonly (string Name, FontAwesomeIcon Icon)[] Sections = [("Move", FontAwesomeIcon.ArrowsAlt), ("Slappy", FontAwesomeIcon.Heart), ("Playlist", FontAwesomeIcon.List)];
 
     private readonly HeartParticles drift = new(), pops = new();
     private readonly SpeedSlider speed = new("##speed", SpeedSlider.Animation);
     private readonly SlappySection slappy = new();
+    private readonly QueueSection queue = new();
+    // The chips' names, the playlist's with the number of entries.
+    private readonly string[] names = [.. Sections.Select(section => section.Name)];
+    private int counted;
     private int clock = -1;
     private string clockText = string.Empty, tip = string.Empty;
     private (string? Title, string? Cast) tipFor;
     // How far below its place the line that is being drawn is.
     private float below;
 
-    /// <summary>Which sections are open: moving, and Slappy's.</summary>
+    /// <summary>Which sections are open: moving, Slappy's, and the playlist.</summary>
     public bool[] Open { get; } = new bool[Sections.Length];
+
+    /// <summary>Whether Slappy's section is open, and its state has to be asked for.</summary>
+    public bool ShowsSlappy => Open[Slappy];
 
     /// <summary>In all of the window. The cursor is below the last line afterwards, however high the window is.</summary>
     public void Draw(PlayingState state, ref PlayingActions did, Curtain curtain)
@@ -51,17 +61,21 @@ internal sealed class PlayingView
         DrawSpeed(state, ref did);
         End();
         Begin(2, curtain);
-        DrawChips();
+        // Slappy's opens and closes a frame after the click: what it shows is only asked for while it is open.
+        var asked = ShowsSlappy;
+        DrawChips(state.Queue.Items.Count);
         for (var i = 0; i < Sections.Length; i++)
         {
-            if (!Open[i])
+            if (!(i == Slappy ? asked : Open[i]))
                 continue;
             var at = ImGui.GetCursorScreenPos();
             Paint.GradientRect(draw, at, at + new Vector2(ImGui.GetContentRegionAvail().X, Math.Max(1, scale)), Paint.Fade(Paint.Pink, .35f), Paint.Fade(Paint.Violet, .35f), 0);
             ImGui.Dummy(new Vector2(1, 1));
             ImGui.PushID(i);
-            if (i == 0)
+            if (i == Move)
                 DrawMove(state, ref did);
+            else if (i == Playlist)
+                queue.Draw(state.Queue, ref did, true);
             else
                 slappy.Draw(state.Slappy, ref did, pops);
             ImGui.PopID();
@@ -140,21 +154,40 @@ internal sealed class PlayingView
         Ui.Tooltip(tip);
 
         ImGui.SetCursorScreenPos(start with { Y = start.Y + height + ImGui.GetStyle().ItemSpacing.Y });
-        if (state.Status.Length == 0)
-            return;
-        if (state.StatusIsProblem)
+        DrawSecondLine(state, end);
+    }
+
+    /// <summary>What is worth knowing now, if anything: a problem, news of the playlist's, how the start goes, or what is next.</summary>
+    private void DrawSecondLine(PlayingState state, float end)
+    {
+        var palette = Theme.Current.Palette;
+        var status = state.Status.Length > 0;
+        if (status && state.StatusIsProblem)
         {
-            using var _ = Style.Override().Colour(ImGuiCol.Text, palette.Warning);
-            ImGui.PushTextWrapPos(0);
-            ImGui.TextUnformatted(state.Status);
-            ImGui.PopTextWrapPos();
+            Wrapped(state.Status, palette.Warning);
             return;
         }
+        if (state.Queue.Notice is var (text, problem))
+        {
+            Wrapped(text, problem ? palette.Warning : palette.Muted);
+            return;
+        }
+        var next = state.Queue.Items.Count > 0 && !Open[Playlist] && !(status && state.Elapsed is not >= News);
+        if (!status && !next)
+            return;
         var at = ImGui.GetCursorScreenPos();
-        var cut = Paint.CutText(draw, at, end - at.X, state.Status, palette.Muted, palette.Muted);
+        var cut = next ? QueueSection.DrawNext(state.Queue, at, end - at.X) : Paint.CutText(ImGui.GetWindowDrawList(), at, end - at.X, state.Status, palette.Muted, palette.Muted);
         ImGui.Dummy(new Vector2(end - at.X, ImGui.GetTextLineHeight()));
         if (cut)
-            Ui.Tooltip(state.Status);
+            Ui.Tooltip(next ? state.Queue.Head!.Waiting ?? state.Queue.Head.Title : state.Status);
+
+        static void Wrapped(string line, Vector4 colour)
+        {
+            using var _ = Style.Override().Colour(ImGuiCol.Text, colour);
+            ImGui.PushTextWrapPos(0);
+            ImGui.TextUnformatted(line);
+            ImGui.PopTextWrapPos();
+        }
     }
 
     private void DrawSpeed(PlayingState state, ref PlayingActions did)
@@ -168,21 +201,31 @@ internal sealed class PlayingView
         var percent = FancySlider.Percent(speed.Shown(state.Speed));
         ImGui.GetWindowDrawList().AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round((ImGui.GetItemRectMin().Y + ImGui.GetItemRectMax().Y - ImGui.GetTextLineHeight()) / 2)),
             ImGui.GetColorU32(state.SpeedProblem == null ? palette.Text : palette.Disabled), percent);
+        // That it hasn't started yet is only in the slider's tooltip: a line for a moment at every start would have the panel jump.
+        if (state.Elapsed == null)
+            return;
         if (state.SpeedProblem is { } problem)
             Ui.HintWrapped(problem);
         else if (state.PacedElsewhere)
             Ui.HintWrapped("Slappy & Grabby sets the pace right now.");
+        else if (state.SpeedNote is { } note)
+            Ui.HintWrapped(note);
     }
 
-    private void DrawChips()
+    private void DrawChips(int queued)
     {
+        if (counted != queued)
+            (counted, names[Playlist]) = (queued, queued > 0 ? $"{Sections[Playlist].Name} {queued}" : Sections[Playlist].Name);
         var gap = 6 * Theme.Current.Metrics.Scale;
-        var size = new Vector2(MathF.Floor((ImGui.GetContentRegionAvail().X - gap * (Sections.Length - 1)) / Sections.Length), 0);
+        // Each as wide as its name needs, and the same part of what is left.
+        var rest = ImGui.GetContentRegionAvail().X - gap * (Sections.Length - 1);
+        for (var i = 0; i < Sections.Length; i++)
+            rest -= Chip.Width(names[i], Sections[i].Icon);
         for (var i = 0; i < Sections.Length; i++)
         {
             if (i > 0)
                 ImGui.SameLine(0, gap);
-            if (Chip.Draw(Sections[i].Name, Sections[i].Name, Open[i], size: size, icon: Sections[i].Icon))
+            if (Chip.Draw(Sections[i].Name, names[i], Open[i], size: new Vector2(MathF.Floor(Chip.Width(names[i], Sections[i].Icon) + rest / Sections.Length), 0), icon: Sections[i].Icon))
                 Open[i] = !Open[i];
         }
     }

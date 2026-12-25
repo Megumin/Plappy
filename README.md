@@ -23,7 +23,9 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 ## Features
 
 - **Library:** moving previews, favorites, categories and search. Plappy guesses which files belong together; what it gets wrong you can set by hand.
-- **With others:** pick an animation and the roles, and it starts for everyone at the same moment.
+- **With others:** pick an animation, drag everyone's slider onto their role, and it starts for everyone at the same moment.
+- **While it plays:** a small control panel takes the library's place and keeps its own spot on screen: stop, speed (25 % to 200 %), a pad, a lever and a dial to move and turn people, Slappy & Grabby's DPS and heart, and the playlist. The library comes back when the animation ends.
+- **Playlist:** queue animations with a timer each. When a timer is out, the next one starts as the running animation loops, not in the middle. Everyone taking part can add to it, you can build one with nothing playing, and save playlists to use again.
 - **In GPose:** pick who plays each role: you, anyone in the scene, or a partner Plappy adds. A new partner is a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Partners stay until you remove them or leave GPose. Move them with the **Move** button or a posing plugin, and **Save places** keeps where everyone stands with the animation.
 - **DPS:** an animation can start Slappy & Grabby's DPS and end it when it ends. Plappy picks who gives and who receives, or you set it under **Edit roles**.
 - **Position:** move and turn your character with a gizmo, and save the spot with the animation.
@@ -42,7 +44,7 @@ People around you see it too, through the same sync plugins. Without a chair or 
 
 | Command | What it does |
 | --- | --- |
-| `/plappy` | Opens the library |
+| `/plappy` | Opens or closes Plappy's window: the library, or while an animation plays whichever of library and control panel you had last |
 | `/plappy stop` | Ends what plays |
 | `/plappy move` | Moves your character |
 | `/plappy settings` | Opens the settings |

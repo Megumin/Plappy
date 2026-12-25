@@ -473,4 +473,21 @@ internal static class PlayQueueScenarios
         table.Loop();
         Same("New|emote/hug", table.Tried, "an entry follows its mod to another folder");
     }
+
+    public static void Asked()
+    {
+        var table = new Table();
+        Add(table, 60, Shared("Old|emote/hug"), Solo("b"));
+        Check(table.Queue.Request(table.Id("Old|emote/hug")) is { AnimationId: "Old|emote/hug", MyRole: 0, Partners: [null, "uid1"], Picks: null }, "what an entry plays, as it was added");
+        table.Queue.MoveMod("Old", "New");
+        Same("New|emote/hug", table.Queue.Request(table.Id("Old|emote/hug"))?.AnimationId, "and as it is after its mod was renamed");
+        table.Director.Self = "me";
+        table.Director.OthersQueues = [new QueueOf("uid1", 1, [new QueueEntry("0f0f", "theirs", 60, 1)], 0)];
+        table.Director.QueueStamp = ("s", 1);
+        table.Queue.Tick();
+        Check(table.Queue.Items.Any(item => item is { Id: "0f0f", Mine: false }) && table.Queue.Request("0f0f") == null, "nobody tells it of theirs");
+        var gone = table.Id("b");
+        table.Queue.Remove(gone);
+        Same(null, table.Queue.Request(gone), "nor is it there for one that was taken out");
+    }
 }

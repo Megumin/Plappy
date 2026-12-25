@@ -78,6 +78,7 @@ internal sealed partial class LibraryWindow
         if (partners.Length == 2 && partners[1 - myRole] == null && slappy.Peers.Where(CanPlay).Take(2).ToList() is [var only])
             partners[1 - myRole] = only.Uid;
         CheckPicks(animation);
+        PlayRequest request;
         DpsPlan? plan;
         using (Card.Open("Roles", FontAwesomeIcon.Heart))
         {
@@ -88,8 +89,9 @@ internal sealed partial class LibraryWindow
             for (var row = 0; row < seats.Count; row++)
                 DrawRow(animation, row, room);
             wires.Recheck(animation);
-            // Null for a moment, the first time an animation is looked at.
-            plan = Plan(animation);
+            // The rows may have changed who it is for. The plan is null for a moment, the first time an animation is looked at.
+            request = Request(animation);
+            plan = starter.Plan(animation, request);
             DrawFacing(animation);
             DrawDps(animation, plan);
             DrawSaved(animation);
@@ -97,7 +99,7 @@ internal sealed partial class LibraryWindow
                 DrawPlaces(animation);
         }
         ImGui.Spacing();
-        DrawPlayButtons(animation, plan);
+        DrawPlayButtons(animation, request, plan);
 
         ImGui.Spacing();
         using var _ = Card.Open("More", FontAwesomeIcon.EllipsisH);
@@ -210,18 +212,11 @@ internal sealed partial class LibraryWindow
 
     private static string RoleName(AnimRole role, int index) => role.Name.Length > 0 ? role.Name : $"Role {index + 1}";
 
-    /// <summary>
-    /// The DPS it is started with: the user's own, else what its clips look like; null while those are still being read. Nothing is picked for
-    /// someone who has DPS off, or a Slappy too old for it.
-    /// </summary>
-    private DpsPlan? Plan(PairAnimation animation) => animation.DpsByHand ? new DpsPlan(animation.Dps, false)
-        : !config.AutoDps || animation.Roles.Count < 2 || (inGPose() ? !slappy.DpsOn : !slappy.DpsLive) ? new DpsPlan([], true)
-        : Guess(animation) is { } links ? new DpsPlan(links, true) : null;
+    /// <summary>What the big play button asks for: in GPose everyone who is picked, else you with those picked for the other roles.</summary>
+    private PlayRequest Request(PairAnimation animation) => new(animation.Id, myRole, partners, inGPose() ? picks : null);
 
-    /// <summary>What its clips look like, on the bodies of those who will play it as far as they are known; null while the clips are being read.</summary>
-    private List<DpsLink>? Guess(PairAnimation animation) => wires.Get(animation) is { } wire
-        ? [.. DpsGuess.OnBodies(wire.Dps, role => (picks.ElementAtOrDefault(role) is { } pick ? director.BodyFor(pick)
-            : director.BodyFor(role == myRole, slappy.Peers.FirstOrDefault(peer => peer.Uid == partners.ElementAtOrDefault(role)))) is not { Female: false })] : null;
+    /// <summary>The same for you alone.</summary>
+    private PlayRequest Alone(PairAnimation animation) => new(animation.Id, myRole, new string?[partners.Length], null);
 
     /// <summary>Who Plappy turned round, so nobody wonders why they face another way than the mod's own page shows.</summary>
     private void DrawFacing(PairAnimation animation)
@@ -277,19 +272,19 @@ internal sealed partial class LibraryWindow
             }));
     }
 
-    private void DrawPlayButtons(PairAnimation animation, DpsPlan? plan)
+    private void DrawPlayButtons(PairAnimation animation, PlayRequest request, DpsPlan? plan)
     {
         var busy = job.Running;
         var complete = animation.Roles.Count > 0 && animation.Roles.All(role => role.Key.Length > 0 && role.Mod.Length > 0);
         // Both are null for a moment, while the clips are being read.
-        var placed = wires.Placed(animation);
-        var known = plan != null && placed != null;
+        var known = plan != null && wires.Placed(animation) != null;
         if (inGPose())
         {
             var problem = CastPlan.Problem(picks);
             if (BigButton.Draw("##gpose", "Play here", FontAwesomeIcon.Play, complete && !busy && known && problem == null, -1))
-                Began(director.PlayInGPose(placed!, [.. picks], plan));
+                Began(starter.Play(request with { Picks = [.. picks] }));
             Ui.Tooltip(problem ?? "Plays on whoever is picked for each role. Partners Plappy adds stay until you remove them or leave GPose.");
+            DrawQueueRow(animation, request, complete && problem == null, problem ?? "Adds it for everyone who is picked, after what is queued.");
             DrawCast();
         }
         else
@@ -297,16 +292,74 @@ internal sealed partial class LibraryWindow
             var chosen = animation.Roles.Select((_, i) => i == myRole ? null : slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[i])).ToList();
             var ready = complete && animation.Roles.Count > 1 && chosen.Where((_, i) => i != myRole).All(CanPlay);
             if (BigButton.Draw("##shared", animation.Roles.Count > 2 ? "Play with partners" : "Play with partner", FontAwesomeIcon.UserFriends, ready && !busy && known, -1))
-                Began(director.Invite(placed!, myRole, chosen, plan));
+                Began(starter.Play(request));
             if (!ready)
                 Ui.Tooltip(!slappy.Ready ? $"Playing with others needs Slappy & Grabby {SlappyLink.Needs} or newer."
                     : animation.Roles.Count < 2 ? "Only one side was found. Add the partner's with Edit roles."
                     : "Pick a partner for every role: someone connected in Slappy & Grabby who is near you and has Plappy.");
             if (Chip.Draw("Play only on me", "Play only on me", false, complete && !busy, new Vector2(ImGui.GetContentRegionAvail().X, 0), icon: FontAwesomeIcon.User))
-                Began(director.PlaySolo(animation, myRole));
+                Began(starter.Play(Alone(animation)));
+            // Someone who is only too far away can have come back by then.
+            var together = animation.Roles.Count > 1 && chosen.Where((_, i) => i != myRole).All(CanQueue);
+            var twice = together && chosen.OfType<Peer>().DistinctBy(peer => peer.Uid).Count() < chosen.Count - 1;
+            DrawQueueRow(animation, together ? request : Alone(animation), complete && !twice, twice ? "Everyone can take one role only." : together ? "Adds it for you and your partner, after what is queued."
+                : "Adds it to play only on you, after what is queued. With a partner picked for every role it is added for all of you.");
         }
         if (!complete)
             Notice.Draw(Severity.Warning, "A role has no animation yet. Set it with Edit roles.");
+    }
+
+    // ---- Playlist ----
+
+    private static bool CanQueue(Peer? peer) => peer is { Denied: false, Ready: true };
+
+    /// <summary>Adds the animation to the playlist, also while another plays.</summary>
+    private void DrawQueueRow(PairAnimation animation, PlayRequest request, bool enabled, string tip)
+    {
+        if (QueueRow.Draw(ref queueWait, enabled, tip, pops))
+            note = queue.Add(request, animation.Name, queueWait) ?? string.Empty;
+    }
+
+    /// <summary>The role of each person in the order of the rows, you first: the order a saved playlist is loaded for.</summary>
+    private int[] SeatsYouFirst() => [.. Enumerable.Range(0, seats.Count).Select(row => seats[row]).OrderBy(role => (inGPose() ? picks[role] is CastPick.You : role == myRole) ? 0 : 1)];
+
+    /// <summary>Queues a saved playlist for whoever is picked now.</summary>
+    private void Queue(Playlist list)
+    {
+        // Until then nobody knows which of its animations are gone.
+        if (!mods.Settled)
+        {
+            note = mods.Problem ?? "Your mods are still being looked through.";
+            return;
+        }
+        if (inGPose())
+        {
+            // Without a picked animation nobody is picked either.
+            note = queue.Load(list, [], picks.Length > 0 && picks.Length == seats.Count ? [.. SeatsYouFirst().Select(role => picks[role])] : [new CastPick.You()]) ?? string.Empty;
+            return;
+        }
+        List<string> others = [.. SeatsYouFirst().Skip(1).Select(role => slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[role])).Where(CanQueue).Select(peer => peer!.Uid)];
+        // As in the details: with one person who can take part there is nothing to choose.
+        if (others.Count == 0 && slappy.Peers.Where(CanPlay).Take(2).ToList() is [var only])
+            others.Add(only.Uid);
+        note = queue.Load(list, others, null) ?? string.Empty;
+    }
+
+    private void DrawPlaylists()
+    {
+        var did = new PlaylistActions();
+        playlistsPopup.Draw("##playlists", playlists.All, queue.State.Taken, playlists.Problem, nameProblem, ref did);
+        if (did.Queue is { } list)
+        {
+            Queue(list);
+            queue.Take();
+        }
+        if (did.Rename is var (id, name))
+            playlists.Rename(id, name);
+        if (did.Delete is { } gone)
+            playlists.Delete(gone);
+        if (did.Save is { } saved)
+            queue.Save(saved);
     }
 
     // ---- Editor ----
@@ -390,7 +443,7 @@ internal sealed partial class LibraryWindow
         {
             // By hand begins with what was picked, unless the roles aren't the same any more.
             var same = rolesFrom.Count == animation.Roles.Count && rolesFrom.Index().All(role => role.Item == role.Index);
-            edit.Dps = how == 1 && same ? Guess(animation) ?? [] : [];
+            edit.Dps = how == 1 && same ? starter.Guess(animation, Request(animation)) ?? [] : [];
             edit.DpsByHand = how == 1;
         }
         if (!edit.DpsByHand)

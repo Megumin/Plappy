@@ -79,8 +79,11 @@ public sealed class Plugin : IDalamudPlugin
             new PresetEditor(presets, cast, penumbra, glamourer, sizes, () => objects.LocalPlayer?.Name.TextValue));
         position = new PositionWindow(director);
         var changelog = new ChangelogWindow();
-        playing = new PlayingControl(director, slappy, job, position);
-        library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, cast, presets, slappy, penumbra, wires, pictures, job, playing, () => client.IsGPosing, log);
+        var control = new QueueControl(queue, playlists, store, director);
+        var panel = new SlappyPanel(director, slappy);
+        playing = new PlayingControl(director, panel, job, position, control);
+        library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, cast, presets, slappy, penumbra, wires, pictures, job, playing, starter, control, playlists,
+            () => client.IsGPosing, log);
         // The library first: it decides which of the two is open.
         windows.AddWindow(library);
         windows.AddWindow(playing.Panel);
@@ -127,7 +130,7 @@ public sealed class Plugin : IDalamudPlugin
         var preview = new PreviewWindow();
         windows.AddWindow(preview);
         windows.AddWindow(preview.Panel);
-        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Mods = mods, Queue = queue, Slappy = slappy, Panel = new SlappyPanel(director, slappy) };
+        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Mods = mods, Queue = queue, Slappy = slappy, Panel = panel };
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>

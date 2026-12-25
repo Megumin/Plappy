@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using LinkUi;
+using Plappy.Game;
 using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
@@ -41,16 +42,25 @@ internal sealed class SlappySection
         var wide = ImGui.GetContentRegionAvail().X;
         DrawStatus(state);
         var both = Pick(state);
-        var able = state.Available && state.DpsOn && both;
+        // In GPose the heart's buttons go by who is picked, also without a DPS.
+        var pick = state.Available && both && (state.DpsOn || state.Posed);
         if (state.People.Count > 2)
-            DrawPeople(state, able, wide, gap);
+            DrawPeople(state, pick, wide, gap);
         ImGui.SetNextItemWidth(wide);
-        Chip.Switch("##side", ref receives, "Give", "Receive", Give, Receive, able);
+        Chip.Switch("##side", ref receives, "Give", "Receive", Give, Receive, pick);
         if (both)
             Ui.Tooltip(Side(state));
-        var (giver, receiver) = receives ? (other, lead) : (lead, other);
-        DrawSpots(state, able, giver, receiver, ref did, wide, gap);
-        DrawLast(state, ref did, hearts, wide, gap);
+        // The heart's buttons are for one alone in GPose too.
+        var (giver, receiver) = state.People is [var only] ? (only.Index, only.Index) : receives ? (other, lead) : (lead, other);
+        DrawSpots(state, state.Available && state.DpsOn && state.Problem == null && both, giver, receiver, ref did, wide, gap);
+        DrawLast(state, giver, receiver, ref did, hearts, wide, gap);
+        // Below the rest, so nothing moves away under the mouse that just clicked.
+        if (state.Refused is not { } refused)
+            return;
+        using var _ = Style.Override().Colour(ImGuiCol.Text, Theme.Current.Palette.Warning);
+        ImGui.PushTextWrapPos(0);
+        ImGui.TextUnformatted(refused);
+        ImGui.PopTextWrapPos();
     }
 
     /// <summary>One line where there is something to say.</summary>
@@ -150,19 +160,37 @@ internal sealed class SlappySection
             if (i % perRow != 0)
                 ImGui.SameLine(0, gap);
             var (runs, mine) = (false, false);
-            for (var each = 0; able && each < state.Running.Count; each++)
+            string? note = null;
+            for (var each = 0; state is { Available: true, DpsOn: true } && each < state.Running.Count; each++)
                 if (state.Running[each] is var dps && dps.Giver == giver && dps.Receiver == receiver && dps.Spot == i)
-                    (runs, mine) = (true, dps.Mine);
+                    (runs, mine, note) = (true, dps.Mine, dps.Note);
             var theirs = runs && !mine && !state.Posed;
             if (Chip.Draw(Spots[i], Spots[i], runs, able && !theirs, tile, Pink, Coral))
                 did.Dps = (giver, receiver, i);
             if (theirs)
                 Ui.Tooltip("Only the two of them can end it.");
+            else if (note != null)
+                Note(note, wide);
         }
     }
 
+    /// <summary>A tooltip as <see cref="Ui.Tooltip"/> draws it, in lines as wide as the panel.</summary>
+    private static void Note(string text, float wide)
+    {
+        if (!ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+            return;
+        var (palette, padding) = (Theme.Current.Palette, Theme.Current.Metrics.WindowPadding);
+        using var _ = Style.Override().Colour(ImGuiCol.PopupBg, palette.Tooltip).Colour(ImGuiCol.Border, palette.TooltipBorder).Colour(ImGuiCol.Text, palette.Text)
+            .Var(ImGuiStyleVar.WindowPadding, padding);
+        ImGui.BeginTooltip();
+        ImGui.PushTextWrapPos(padding.X + wide);
+        ImGui.TextUnformatted(text);
+        ImGui.PopTextWrapPos();
+        ImGui.EndTooltip();
+    }
+
     /// <summary>The speed, the heart and its buttons.</summary>
-    private void DrawLast(SlappyState state, ref PlayingActions did, HeartParticles hearts, float wide, float gap)
+    private void DrawLast(SlappyState state, int giver, int receiver, ref PlayingActions did, HeartParticles hearts, float wide, float gap)
     {
         var runs = false;
         for (var i = 0; state.Available && i < state.Running.Count; i++)
@@ -188,12 +216,12 @@ internal sealed class SlappySection
 
         ImGui.SameLine(start + climax, 0);
         if (DrawClimax(hearts, heart, (bits & 1) != 0, runs, none))
-            did.Heart = 0;
+            did.Heart = (0, giver, receiver);
         for (var i = 0; i < Buttons.Length; i++)
         {
             ImGui.SameLine(start + buttons + i * (button.X + gap), 0);
             if (Chip.Draw(Buttons[i].Tip, string.Empty, false, (bits & 2 << i) != 0, button, Pink, Coral, Buttons[i].Icon))
-                did.Heart = i + 1;
+                did.Heart = (i + 1, giver, receiver);
             Ui.Tooltip(Buttons[i].Tip);
         }
     }
@@ -232,7 +260,7 @@ internal sealed class SlappySection
         return side;
     }
 
-    private static SlappyPerson? Find(SlappyState state, int index)
+    private static PanelPerson? Find(SlappyState state, int index)
     {
         for (var i = 0; i < state.People.Count; i++)
             if (state.People[i].Index == index)
