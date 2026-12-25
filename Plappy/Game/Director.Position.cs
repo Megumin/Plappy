@@ -55,9 +55,14 @@ internal sealed unsafe partial class Director
     {
         if (DrawnInGroup(who) == null)
             return;
-        var character = player.At(stage!.People[who].Index);
-        // Without the height Simple Heels has on them, which it puts back on.
-        PartnerSpawner.Move(character, at - (Vector3)character->GameObject.DrawOffset, yaw);
+        var actor = &player.At(stage!.People[who].Index)->GameObject;
+        // What lifts them where they are drawn, the height of their shoes as a rule, stays on: taken off for a frame, they would hop while
+        // they are dragged, and the others with them.
+        var stands = at - ((Vector3)actor->DrawObject->Object.Position - (Vector3)actor->Position);
+        (actor->Position, actor->DefaultPosition) = (stands, stands);
+        (actor->Rotation, actor->DefaultRotation) = (yaw, yaw);
+        actor->DrawObject->Object.Position = at;
+        actor->DrawObject->Object.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
     }
 
     /// <summary>Whether the animation that plays is one of your library's, so a place can be kept with it.</summary>
