@@ -5,6 +5,7 @@ using Dalamud.Interface.Textures.TextureWraps;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.UI;
 using Plappy.Library;
+using Plappy.Sync;
 using Plappy.Windows;
 
 namespace Plappy.Game;
@@ -20,7 +21,6 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
     // PNG's WIC container (GUID_ContainerFormatPng).
     private static readonly Guid Png = new("1b7cfaf4-713f-473c-bbcd-6137425faeaf");
     private const long StartLimit = 25_000, ShotLimit = 6000;
-    private const float Margin = .08f;
 
     private List<string> queue = [];
     private int at;
@@ -181,7 +181,7 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
             return;
         if (Crop() is not { } crop)
         {
-            Skip("someone is outside the picture; move the camera");
+            Skip("not everyone is in the picture; move the camera back");
             return;
         }
         if (trial)
@@ -198,7 +198,7 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
 
     private unsafe bool YouAreDrawn() => ActorPlayer.Skeleton(player.At(director.YourIndex())) != null;
 
-    /// <summary>The square of the screen around everybody, as parts of it; null when somebody is off it.</summary>
+    /// <summary>The square of the screen around everybody, as parts of it; null when somebody isn't on it whole.</summary>
     private unsafe (Vector2 From, Vector2 To)? Crop()
     {
         var size = ImGui.GetMainViewport().Size;
@@ -227,14 +227,7 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
                 max = Vector2.Max(max, screen);
             }
         }
-        if (min.X > max.X || max.X < 0 || max.Y < 0 || min.X > size.X || min.Y > size.Y)
-            return null;
-        var side = Math.Min(Math.Max(max.X - min.X, max.Y - min.Y) / (1 - 2 * Margin), Math.Min(size.X, size.Y));
-        if (side < 48)
-            return null;
-        var corner = (min + max) / 2 - new Vector2(side / 2);
-        corner = new Vector2(Math.Clamp(corner.X, 0, size.X - side), Math.Clamp(corner.Y, 0, size.Y - side));
-        return (corner / size, (corner + new Vector2(side)) / size);
+        return PictureFrame.Around(min, max, size) is var (corner, side) ? (corner / size, (corner + new Vector2(side)) / size) : null;
     }
 
     private async Task<string> Shoot(uint viewport, Vector2 from, Vector2 to, string name, CancellationToken token)

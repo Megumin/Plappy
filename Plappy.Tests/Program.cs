@@ -120,5 +120,6 @@ Support.Run(AssignmentScenarios.Older);
 Support.Run(AssignmentScenarios.Deleted);
 Support.Run(AssignmentScenarios.Failed);
 Support.Run(AssignmentScenarios.Unsaved);
+Support.Run(PictureScenarios.Frame);
 Support.Run(ChangelogScenarios.Releases);
 return Support.Finish();
