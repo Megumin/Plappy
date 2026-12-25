@@ -194,8 +194,7 @@ internal sealed class LibraryStore(string path)
             foreach (var role in note.Custom?.Roles ?? [])
                 if (Same(role.Mod))
                     role.Mod = to;
-            // No folder has a | in its name.
-            var moved = string.Join('|', id.Split('|').Select(part => Same(part) ? to : part));
+            var moved = Moved(id, from, to);
             if (moved == id)
                 continue;
             notes.Animations.Remove(id);
@@ -207,6 +206,10 @@ internal sealed class LibraryStore(string path)
 
         bool Same(string folder) => string.Equals(folder, from, StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>An animation's id after a mod's folder was renamed. No folder has a | in its name.</summary>
+    public static string Moved(string id, string from, string to) =>
+        string.Join('|', id.Split('|').Select(part => string.Equals(part, from, StringComparison.OrdinalIgnoreCase) ? to : part));
 
     /// <summary>Takes a scan's result in place of the last one, with what the search knows of the mods, by folder.</summary>
     public void SetFound(IEnumerable<PairAnimation> animations, IReadOnlyDictionary<string, ModWords>? mods = null)

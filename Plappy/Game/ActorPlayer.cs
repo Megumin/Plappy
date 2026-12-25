@@ -28,16 +28,21 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     private readonly Dictionary<(string Path, long Size, long Written), List<ClipFacts>> facts = [];
     private readonly Dictionary<string, (long At, List<ClipFacts> Clips)> recent = [];
     // GPose actors still to be put back on what they played before an animation.
-    private readonly Dictionary<int, (nint Address, ushort Timeline, (int Bones, int Floats) Size, long Since, bool Gone, long Back)> resuming = [];
+    private readonly Dictionary<int, (nint Address, ushort Timeline, (int Bones, int Floats) Size, long Since, bool Gone, long Back, Func<ushort, bool> Loops, long Limit)> resuming = [];
 
     /// <summary>The first object index of the actors in GPose.</summary>
     public const int FirstGPose = 200;
 
     /// <summary>What <see cref="Problem"/> says of a body with fewer bones than a clip moves.</summary>
     public const string NoBones = "This animation moves bones the character doesn't have. It needs a skeleton mod such as IVCS.";
+    private const string NoClips = "The animation file is empty.", Unreadable = "The animation file couldn't be read.";
 
-    // How long an actor that isn't drawn again is given before it is put back, how long one that is has its body back first, and when to give up.
-    private const long ResumeAfter = 700, ResumeSettle = 150, ResumeLimit = 6000;
+    /// <summary>Whether what <see cref="Problem"/> says is about the file, or the file on this body, and not about what the actor does now.</summary>
+    public static bool Lasts(string problem) => problem is NoBones or NoClips or Unreadable;
+
+    // How long an actor that isn't drawn again is given before it is put back, how long one that is has its body back first, and when to give up:
+    // the redraw may have an emote that plays once run out first, its clip or the game's own.
+    private const long ResumeAfter = 700, ResumeSettle = 150, ResumeLimit = 6000, ResumeMargin = 3000, ResumeMost = 90_000;
 
     public Character* At(int index)
     {
@@ -96,14 +101,14 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         try
         {
             var clips = Facts(file);
-            return clips.Count == 0 ? "The animation file is empty."
+            return clips.Count == 0 ? NoClips
                 : clips.All(clip => clip.Bones <= size.Bones && clip.Floats <= size.Floats) ? null
                 : NoBones;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             log.Warning(e, $"Could not check {file}.");
-            return "The animation file couldn't be read.";
+            return Unreadable;
         }
     }
 
@@ -241,11 +246,13 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// idle: a redraw leaves a copy there, and unlike a player in the world nothing puts it back (<see cref="Resume"/>).
     /// </summary>
     /// <param name="size">The skeleton it played that on: a body with less isn't put back on it, which nobody checked its clips for.</param>
-    public void ResumeLater(int index, ushort timeline, (int Bones, int Floats) size)
+    /// <param name="loops">Whether a timeline loops: one that doesn't is waited out.</param>
+    /// <param name="length">How long the animation's clip takes, in seconds.</param>
+    public void ResumeLater(int index, ushort timeline, (int Bones, int Floats) size, Func<ushort, bool> loops, float length)
     {
         var character = At(index);
         if (index >= FirstGPose && character != null && timeline is not (0 or Idle))
-            resuming[index] = ((nint)character, timeline, size, Environment.TickCount64, false, 0);
+            resuming[index] = ((nint)character, timeline, size, Environment.TickCount64, false, 0, loops, Math.Clamp((long)(length * 1000) + ResumeMargin, ResumeLimit, ResumeMost));
     }
 
     /// <summary>What the actor is still to be put back on, which the next animation keeps for after itself; null for nothing.</summary>
@@ -265,7 +272,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         foreach (var (index, waits) in resuming.ToArray())
         {
             var character = At(index);
-            if (character == null || (nint)character != waits.Address || now - waits.Since > ResumeLimit || held.ContainsKey(index))
+            if (character == null || (nint)character != waits.Address || now - waits.Since > waits.Limit || held.ContainsKey(index))
                 resuming.Remove(index);
             else if (Skeleton(character) == null)
                 resuming[index] = waits with { Gone = true, Back = 0 };
@@ -273,8 +280,12 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
                 resuming[index] = waits with { Back = now };
             else if (waits.Gone ? now - waits.Back >= ResumeSettle : now - waits.Since >= ResumeAfter)
             {
+                var (plain, playing) = (character->Mode == CharacterModes.Normal && character->Timeline.BaseOverride == 0, Playing(index));
+                // Drawn again, it goes through an emote that plays once a last time.
+                if (plain && playing is not (0 or Idle) && !waits.Loops(playing))
+                    continue;
                 resuming.Remove(index);
-                if (character->Mode == CharacterModes.Normal && character->Timeline.BaseOverride == 0 && Playing(index) is 0 or Idle &&
+                if (plain && playing is 0 or Idle &&
                     Skeleton(character) is { } size && size.Bones >= waits.Size.Bones && size.Floats >= waits.Size.Floats)
                     character->Timeline.TimelineSequencer.PlayTimeline(waits.Timeline);
             }
@@ -376,13 +387,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// </summary>
     public bool Keep(int index, string file, double elapsed, float rate, float lead, bool loops, int clock)
     {
-        var character = At(index);
-        if (Skeleton(character) == null)
-            return false;
-        List<ClipFacts> clips;
-        try { clips = Recent(file); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
-        var playing = Controls(character).FindAll(one => clips.Any(clip => Math.Abs(clip.Duration - one.Length) < DurationTolerance));
+        var playing = Controls(At(index), file);
         foreach (var same in playing.GroupBy(one => one.Length, one => one.Control))
         {
             if (!paces.TryGetValue((index, same.Key), out var pace))
@@ -414,6 +419,38 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
             }
         }
         return playing.Count > 0;
+    }
+
+    /// <summary>
+    /// The longest clip of <paramref name="file"/> that shows on the actor: its control, only to tell it from another, where it is and how long it
+    /// takes, in seconds; null without one.
+    /// </summary>
+    public (nint Control, float Time, float Length)? Clip(int index, string file)
+    {
+        (nint Control, float Time, float Length)? found = null;
+        var fades = false;
+        foreach (var (pointer, length) in Controls(At(index), file))
+        {
+            var control = (hkaDefaultAnimationControl*)pointer;
+            var status = control->EaseStatus;
+            if (status == hkaDefaultAnimationControl.EaseStatusEnum.EasedOut || LoopWatch.Begins(control->LocalTime, control->PlaybackSpeed, length))
+                continue;
+            // Of two that fade into each other, the new one.
+            if (found is not { } best || length > best.Length || length == best.Length && fades)
+                (found, fades) = ((pointer, control->LocalTime, length), status == hkaDefaultAnimationControl.EaseStatusEnum.EasingOut);
+        }
+        return found;
+    }
+
+    /// <summary>The controls that play a clip of <paramref name="file"/>, by its length; none while the actor isn't drawn or the file can't be read.</summary>
+    private List<(nint Control, float Length)> Controls(Character* character, string file)
+    {
+        if (Skeleton(character) == null)
+            return [];
+        List<ClipFacts> clips;
+        try { clips = Recent(file); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return []; }
+        return Controls(character).FindAll(one => clips.Any(clip => Math.Abs(clip.Duration - one.Length) < DurationTolerance));
     }
 
     /// <summary>The body's animation controls with the length of their clips; the caller has checked that it is drawn.</summary>

@@ -113,6 +113,67 @@ internal static class SpeedScenarios
         Check(back.Next([(0, 1)], 1.6, 0, 4, true, null, .5f) != null && back.Speed == .5f, "and gets the animation's when it isn't");
     }
 
+    /// <summary>The game puts a clip on anew in the middle of the animation: from its beginning, without a speed for a frame.</summary>
+    public static void Anew()
+    {
+        foreach (var rate in new[] { 1f, 1.5f, 2f, .5f })
+            foreach (var loops in new[] { true, false })
+                foreach (var fades in new[] { true, false })
+                {
+                    var name = $"{rate}x, {(loops ? "a loop" : "played once")}{(fades ? ", fading over" : "")}";
+                    var pace = new ClipPace();
+                    var (time, speed) = (0f, 1f);
+                    for (var frame = 1; frame <= 90; frame++)
+                    {
+                        var elapsed = frame / 60.0 * rate;
+                        time += speed / 60;
+                        List<(float Time, float Speed)> playing = [(time, speed)];
+                        if (frame == 60)
+                        {
+                            playing = fades ? [(time, speed), (0, 0)] : [(0, 0)];
+                            (time, speed) = (0, 1);
+                        }
+                        var target = pace.Next(playing, elapsed, 0, 4, loops, null, rate);
+                        Check(pace is { Paced: false, Frozen: false }, $"{name}: nobody's hold, at frame {frame}");
+                        time = target ?? time;
+                        speed = pace.Speed ?? speed;
+                        if (frame != 60)
+                            Near((float)elapsed, time, Phase.Tolerance, $"{name}: by the clock at frame {frame}");
+                    }
+                    Same(rate, speed, $"{name}: at the animation's speed");
+                }
+        var held = new ClipPace();
+        held.Next([(1, 1)], 1, 0, 4, true);
+        held.Next([(2, 0)], 2, 0, 4, true);
+        Check(held.Next([(0, 0)], 3, 0, 4, true) == null && held.Frozen, "drawn again while someone holds it, it is still held");
+    }
+
+    /// <summary>An emote that plays once can't go slower than the game does: that is through with it after its own time.</summary>
+    public static void PlaysOnce()
+    {
+        var packet = Packet();
+        var host = PairSession.Invite(packet, 0);
+        host.Slowest = 1;
+        var answer = new JoinPacket(packet.Session, JoinStage.Ready, "") { Can = Can.All };
+        host.Receive("uid1", answer, 0, 10);
+        host.Tick(true, 1000);
+        host.Turn(.5f, 5000);
+        Check(host.Pace == Pace.From(host.StartAt) && host.Packet.Pace == null, "the host can't slow it down");
+        host.Turn(1.5f, 6000);
+        host.Turn(.5f, 7000);
+        Check(host.Pace.Rate == 1 && host.Pace.Since == 7000, "only back to its own speed");
+        host.Turn(1.5f, 8000);
+        host.Receive("uid1", answer with { Ask = (.25f, 1) }, 0, 9000);
+        Check(host.Pace == host.Packet.Pace && host.Pace is { Rate: 1, Since: 9000 }, "nor can someone who joined, who is told what it goes at");
+        host.Receive("uid1", answer with { Ask = (1.25f, 2) }, 0, 10_000);
+        Same(1.25f, host.Pace.Rate, "faster is fine");
+        var joiner = PairSession.Join(packet, "uid0", "uid1", 0)!;
+        joiner.Slowest = 1;
+        joiner.Receive("uid0", packet with { Start = 1000 }, 0, 10);
+        joiner.Turn(.5f, 2000);
+        Check(joiner.Ask == null, "and nobody asks for less");
+    }
+
     public static void Together()
     {
         // Two clips half a second apart at changing speeds, on a clock that changes with them. From 6 to 10 s someone else has them.

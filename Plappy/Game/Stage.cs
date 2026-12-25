@@ -86,6 +86,9 @@ internal sealed class Participant
     public nint Address { get; set; }
     public Guid? Collection { get; set; }
     public bool OwnCollection { get; set; }
+
+    /// <summary>The collection they had before one of their own.</summary>
+    public Guid? SharedCollection { get; set; }
     public long DrawnAt { get; set; }
     public bool Gone { get; set; }
     public bool Changed { get; set; }
@@ -572,6 +575,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
     /// <summary>A collection of the person's own, with what they wear now, in place of the one they share; null when that didn't work.</summary>
     private Guid? Alone(Participant person)
     {
+        if (!person.OwnCollection)
+            person.SharedCollection = From(person);
         // One the cast gives stays theirs after the animation.
         if ((person.Cast is { } partner ? cast.Own(partner) : penumbra.CopyOf(person.Index, $"Plappy {person.Name}", false)) is not { } copy)
             return null;
@@ -620,7 +625,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
             if (!replaced && person.Changed && person.Address != 0 && objects.GetObjectAddress(person.Last) == person.Address)
                 penumbra.Redraw(person.Last);
             if (!replaced && person.Was is { } was)
-                player.ResumeLater(person.Last, was.Timeline, was.Size);
+                player.ResumeLater(person.Last, was.Timeline, was.Size, id => book.KeyOf(id) is { } key && book.Timeline(key) is { Loops: true }, person.Files is { } files ? player.Length(files.Main) : 0);
         }
         people.Clear();
 

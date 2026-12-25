@@ -120,7 +120,7 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
     /// <summary>What <see cref="Look"/> goes by that can change without a new scan: your body, your collection and what is on there in the roles' mods.</summary>
     private string By(PairAnimation animation)
     {
-        var collection = penumbra.CollectionOf(0);
+        var collection = director.YourCollection;
         return string.Join('\n', animation.Roles.Select(role => role.Mod).Distinct()
             .Select(mod => collection is { } yours && penumbra.Options(yours, mod) is { } on ? string.Join('\t', on.Select(group => $"{group.Key}\r{string.Join('\r', group.Value)}")) : "off")
             .Prepend($"{Picks().Code} {collection}"));

@@ -47,6 +47,14 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
         Speed = null;
         if (playing.Count > 0)
             seen = playing.Max(one => one.Time);
+        // Put on again in the middle of the animation, it stands at its very beginning for that frame. Taken for a hold, it would go on from there,
+        // behind the clock.
+        if (playing.Contains((0, 0)))
+        {
+            playing = [.. playing.Where(one => one != (0, 0))];
+            if (playing.Count == 0)
+                return null;
+        }
         if (!ran && playing.Any(one => one.Speed == 0))
             return null;
         ran |= playing.Count > 0;

@@ -52,6 +52,11 @@ internal enum Can
 
     /// <summary>Plays an animation at another speed than its own.</summary>
     Speed = 1,
+
+    /// <summary>Knows of the playlist.</summary>
+    Queue = 2,
+
+    All = Speed | Queue,
 }
 
 /// <summary>
@@ -71,11 +76,20 @@ internal sealed record HostPacket(string Session, string Name, string Source, lo
     /// </summary>
     public float? Height { get; init; }
 
-    /// <summary>What the host's Plappy can do. <see cref="Can.Speed"/> is told only once everyone else's can too: the others don't know of each other.</summary>
+    /// <summary>What the host's Plappy can do, each told only once everyone else's can too: the others don't know of each other.</summary>
     public Can Can { get; init; }
 
     /// <summary>The clock everyone goes by since the speed was changed, on the host's time as <see cref="Start"/> is; null until then.</summary>
     public Pace? Pace { get; init; }
+
+    /// <summary>
+    /// How many entries the host has in the playlist, and the first ones of everybody's: among three, only the host hears from the others. Null
+    /// without any.
+    /// </summary>
+    public ToldQueue? Queue { get; init; }
+
+    /// <summary>Who is in a GPose of their own while it plays, and can't take part in another: a bit for each of the <see cref="Roles"/>.</summary>
+    public int Posing { get; init; }
 }
 
 internal enum JoinStage
@@ -106,6 +120,12 @@ internal sealed record JoinPacket(string Session, JoinStage Stage, string Why)
     /// Null before the first.
     /// </summary>
     public (float Rate, int Seq)? Ask { get; init; }
+
+    /// <summary>Their part of the playlist; null without one.</summary>
+    public ToldQueue? Queue { get; init; }
+
+    /// <summary>Whether they are in a GPose of their own while it plays.</summary>
+    public bool Posing { get; init; }
 }
 
 /// <summary>
@@ -123,6 +143,8 @@ internal static partial class PairPacket
     public const int MinRound = 300, MaxRound = 600_000;
     // Seconds into an animation, over all its rounds: months.
     private const double MaxAt = 1e7;
+    // Unix seconds: some thousand years from now.
+    private const long MaxAdded = 100_000_000_000;
     // Letters as they are: escaped, a Japanese name takes six times its length, and three people's don't fit.
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -136,8 +158,25 @@ internal static partial class PairPacket
     [GeneratedRegex(@"^[0-9a-f]{8}\z")]
     private static partial Regex SessionId();
 
-    /// <summary>Names of signs that are written escaped after all (emoji) are cut shorter when it wouldn't fit.</summary>
-    public static string Write(HostPacket packet) => Write(packet, 60, 24) is { Length: <= MaxLength } whole ? whole : Write(packet, 12, 6);
+    [GeneratedRegex(@"^[0-9a-f]{4}\z")]
+    private static partial Regex EntryId();
+
+    /// <summary>
+    /// Names of signs that are written escaped after all (emoji) are cut shorter when it wouldn't fit. Then the playlist's entries go, from the
+    /// back; the first only loses its title before that, since everyone goes by when it is due. How many there are stays.
+    /// </summary>
+    public static string Write(HostPacket packet)
+    {
+        var text = Write(packet, 60, 24);
+        if (text.Length > MaxLength)
+            text = Write(packet, 12, 6);
+        while (text.Length > MaxLength && packet.Queue is { Entries: [var first, ..] entries } queue)
+        {
+            packet = packet with { Queue = queue with { Entries = entries.Count == 1 && first.Title.Length > 0 ? [first with { Title = string.Empty }] : [.. entries.SkipLast(1)] } };
+            text = Write(packet, 12, 6);
+        }
+        return text;
+    }
 
     private static string Write(HostPacket packet, int name, int part)
     {
@@ -156,8 +195,16 @@ internal static partial class PairPacket
             text["c"] = (int)packet.Can;
         if (packet.Pace is { } pace)
             text["p"] = new JsonArray(Short(pace.Rate), pace.Since, Math.Round(pace.At, 4));
+        if (packet.Queue is { } queue)
+            text["q"] = Write(queue);
+        if (packet.Posing != 0)
+            text["g"] = packet.Posing;
         return text.ToJsonString(Plain);
     }
+
+    // The role counts from -1 down for one that is passed over.
+    private static JsonArray Write(ToldQueue queue) => new([queue.Count, .. queue.Entries.Take(ToldQueue.Most).Select(entry =>
+        new JsonArray(entry.Id, Cut(entry.Title, ToldQueue.TitleLength), entry.Wait, entry.Added, entry.Away ? -1 - entry.Role : entry.Role))]);
 
     public static string Write(JoinPacket packet)
     {
@@ -168,6 +215,10 @@ internal static partial class PairPacket
             text["c"] = (int)packet.Can;
         if (packet.Ask is var (rate, seq))
             text["p"] = new JsonArray(Short(rate), seq);
+        if (packet.Queue is { } queue)
+            text["q"] = Write(queue);
+        if (packet.Posing)
+            text["g"] = 1;
         return text.ToJsonString(Plain);
     }
 
@@ -208,7 +259,30 @@ internal static partial class PairPacket
                 return null;
             ask = (rate, asked[1].GetInt32());
         }
-        return Enum.IsDefined(stage) ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask } : null;
+        ToldQueue? queue = null;
+        if (root.TryGetProperty("q", out var told) && (queue = Queue(told, 1)) == null || Posing(root, 1) is not { } posing)
+            return null;
+        return Enum.IsDefined(stage)
+            ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask, Queue = queue, Posing = posing != 0 } : null;
+    }
+
+    /// <summary>Who of so many is in GPose, a bit each; null for someone who isn't among them.</summary>
+    private static int? Posing(JsonElement root, int roles) => !root.TryGetProperty("g", out var told) ? 0 : told.GetInt32() is var posing && posing > 0 && posing < 1 << roles ? posing : null;
+
+    /// <summary>Someone's part of the playlist; null for one that isn't sound. <paramref name="roles"/>: how many people its entries can be of.</summary>
+    private static ToldQueue? Queue(JsonElement node, int roles)
+    {
+        if (node.GetArrayLength() is < 1 or > ToldQueue.Most + 1 || node[0].GetInt32() is not (>= 0 and <= ToldQueue.MaxCount))
+            return null;
+        var entries = new List<QueueEntry>();
+        foreach (var told in node.EnumerateArray().Skip(1))
+        {
+            if (told.GetArrayLength() != 5 || told[0].GetString() is not { } id || !EntryId().IsMatch(id) || told[2].GetInt32() is not (>= 0 and <= ToldQueue.MaxWait) ||
+                told[3].GetInt64() is not (>= 0 and <= MaxAdded) || told[4].GetInt32() is var role && (role < -roles || role >= roles))
+                return null;
+            entries.Add(new QueueEntry(id, Clean(told[1].GetString(), ToldQueue.TitleLength), told[2].GetInt32(), told[3].GetInt64(), role < 0 ? -1 - role : role, role < 0));
+        }
+        return entries.Count(entry => entry.Role == 0) <= node[0].GetInt32() ? new ToldQueue(node[0].GetInt32(), entries) : null;
     }
 
     private static Can Able(JsonElement root) => root.TryGetProperty("c", out var can) ? (Can)can.GetInt32() : Can.None;
@@ -261,10 +335,13 @@ internal static partial class PairPacket
                 return null;
             pace = new Pace(paced[2].GetDouble(), rate, paced[1].GetInt64());
         }
+        ToldQueue? queue = null;
+        if (root.TryGetProperty("q", out var told) && (queue = Queue(told, roles.Count)) == null || Posing(root, roles.Count) is not { } posing)
+            return null;
         return roles.DistinctBy(role => role.Uid).Count() != roles.Count
             ? null
             : new HostPacket(session, Clean(root.GetProperty("n").GetString(), 60), Clean(root.GetProperty("m").GetString(), 60), root.GetProperty("t").GetInt64(), roles)
-                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace };
+                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace, Queue = queue, Posing = posing };
     }
 
     public static string NewSession() => Random.Shared.Next().ToString("x8", CultureInfo.InvariantCulture);

@@ -24,6 +24,13 @@ internal sealed class Invited(string uid)
 
     /// <summary>The number of the last speed they asked for.</summary>
     public int Asked { get; set; }
+
+    public ToldQueue? Queue { get; set; }
+
+    public bool Posing { get; set; }
+
+    /// <summary>This clock less theirs, by their fastest packet.</summary>
+    public long Offset { get; set; } = long.MaxValue;
 }
 
 /// <summary>
@@ -43,11 +50,15 @@ internal sealed class PairSession
     /// <summary>From everyone ready to the start, so the start reaches them before it happens.</summary>
     public const int StartDelay = 1500;
 
+    // How much sooner than by this clock someone may start what is next: how far the clocks are apart is only known by how fast packets came.
+    private const int Early = 2000;
+
     private readonly List<Invited> invited = [];
     private long? offset;
     // The host's clock as last told, and the speed asked of the host that isn't answered yet.
     private Pace? told;
     private float? awaited;
+    private IReadOnlyList<QueueEntry> own = [];
 
     private PairSession(string id, bool host, string self, HostPacket packet, long now)
     {
@@ -74,6 +85,9 @@ internal sealed class PairSession
 
     /// <summary>The start on this machine's clock (Unix ms) once playing.</summary>
     public long StartAt { get; private set; }
+
+    /// <summary>The slowest speed this animation can go at.</summary>
+    public float Slowest { get; set; } = Pace.Slowest;
 
     /// <summary>The clock everyone goes by once playing, on this machine's time.</summary>
     public Pace Pace { get; private set; }
@@ -105,10 +119,48 @@ internal sealed class PairSession
     /// </summary>
     public string? Without(Can what) => Host ? invited.Find(person => !person.Can.HasFlag(what))?.Uid : Packet.Can.HasFlag(what) ? null : HostUid;
 
+    /// <summary>For someone who joined: what they tell the host of the playlist; null for nothing, also while someone's Plappy knows of none.</summary>
+    public ToldQueue? OwnQueue => own.Count > 0 && Without(Can.Queue) == null ? new ToldQueue(own.Count, [.. own.Take(ToldQueue.Most)]) : null;
+
+    /// <summary>
+    /// What the others have in the playlist. Someone who joined knows of the third only by the host, who doesn't tell how many more those have.
+    /// </summary>
+    public IReadOnlyList<QueueOf> Others => Host
+        ? [.. invited.Where(person => person.Queue != null).Select(person => new QueueOf(person.Uid, person.Queue!.Count, person.Queue.Entries, person.Offset))]
+        : Packet.Queue is not { } queue ? []
+        : [.. Packet.Roles.Select((role, i) => (role.Uid, Entries: queue.Entries.Where(entry => entry.Role == i).ToList(), Host: i == 0)).Where(role => role.Uid != Self)
+            .Select(role => new QueueOf(role.Uid, role.Host ? queue.Count : role.Entries.Count, role.Entries, offset ?? 0)).Where(told => told.Count > 0)];
+
+    /// <summary>Whether this client is in a GPose of its own while the animation goes on.</summary>
+    public bool Posing { get; private set; }
+
+    /// <summary>Whether someone in it is in GPose now, as far as they tell.</summary>
+    public bool Poses(string uid) => Packet.Roles.Index().Any(role => role.Item.Uid == uid && (Packet.Posing & 1 << role.Index) != 0);
+
+    /// <summary>This client goes into GPose, or comes back.</summary>
+    public void Pose(bool posing)
+    {
+        Posing = posing;
+        TellPosing();
+    }
+
+    private void TellPosing()
+    {
+        // The roles are the host's, then those of the invited in their order.
+        if (Host && invited.Select(person => person.Posing).Prepend(Posing).Index().Sum(one => one.Item ? 1 << one.Index : 0) is var posing && posing != Packet.Posing)
+            Packet = Packet with { Posing = posing };
+    }
+
+    /// <summary>Goes up when <see cref="Others"/> has changed.</summary>
+    public int QueueChanges { get; private set; }
+
+    /// <summary>Whether the host has entries but had no room for a single one: then only the host knows which comes first.</summary>
+    public bool QueueHidden => !Host && Packet.Queue is { Count: > 0, Entries.Count: 0 };
+
     /// <summary>A new session with this client as the host; the first role is theirs.</summary>
     public static PairSession Invite(HostPacket packet, long now)
     {
-        var session = new PairSession(packet.Session, true, packet.Roles[0].Uid, packet with { Start = 0, Can = packet.Can & ~Can.Speed }, now);
+        var session = new PairSession(packet.Session, true, packet.Roles[0].Uid, packet with { Start = 0, Can = packet.Can & ~Can.All }, now);
         foreach (var role in packet.Roles.Skip(1))
             session.invited.Add(new Invited(role.Uid) { Since = now });
         return session;
@@ -140,6 +192,7 @@ internal sealed class PairSession
     /// </summary>
     public void Turn(float rate, long now)
     {
+        rate = Math.Max(rate, Slowest);
         if (Stage != SessionStage.Playing || rate == (awaited ?? Pace.Rate))
             return;
         if (Host)
@@ -154,6 +207,40 @@ internal sealed class PairSession
         Packet = Packet with { Pace = Pace };
     }
 
+    /// <summary>This client's own entries of the playlist, to be told while everyone's Plappy knows of it.</summary>
+    public void Queue(IReadOnlyList<QueueEntry> entries)
+    {
+        own = entries;
+        TellQueue();
+    }
+
+    /// <summary>
+    /// The host tells the first of everyone's when there is a third, who wouldn't hear of them otherwise; else their own. Those that are passed
+    /// over go last, or they could leave no room for the one that is next.
+    /// </summary>
+    private void TellQueue()
+    {
+        if (!Host)
+            return;
+        ToldQueue? queue = null;
+        if (Without(Can.Queue) == null)
+        {
+            var uids = Packet.Roles.Select(role => role.Uid).ToList();
+            List<QueueEntry> first = [.. QueueOrder.Merge(Self, own, invited.Count > 1 ? Others : []).OrderBy(queued => queued.Entry.Away).Take(ToldQueue.Most).Select(queued => queued.Entry with { Role = uids.IndexOf(queued.Uid) })];
+            queue = first.Count > 0 ? new ToldQueue(own.Count, first) : null;
+        }
+        if (queue != Packet.Queue)
+            Packet = Packet with { Queue = queue };
+    }
+
+    /// <summary>
+    /// The title of what <paramref name="uid"/>, who has just left, starts next: the entry that was next, when it was theirs and due, or the
+    /// animation was <paramref name="over"/>. Null when they only left. With the host someone who joined may lose the third, whose turn it was.
+    /// </summary>
+    public string? Next(string uid, bool over, long now) =>
+        StartAt != 0 && QueueOrder.Merge(Self, own, Others).FindAll(queued => !queued.Entry.Away) is [var head, ..] && head.Uid != Self && (head.Uid == uid || !Host) && (over || now >= QueueOrder.Due(StartAt, head) - Early)
+            ? head.Entry.Title : null;
+
     /// <summary>A packet from <paramref name="uid"/>, <paramref name="age"/> being this clock at its arrival less theirs at its sending.</summary>
     public void Receive(string uid, object packet, long age, long now)
     {
@@ -162,11 +249,14 @@ internal sealed class PairSession
         if (!Host && uid == HostUid && packet is HostPacket host && host.Session == Id)
         {
             offset = offset is { } known ? Math.Min(known, age) : age;
+            var queue = Packet.Queue;
             // The roles, the DPS and the rounds don't change once it is agreed; only the carriers and the start do, and where people stand and how high.
             if (host.Roles.Select(role => (role.Uid, role.Key, role.Hash)).SequenceEqual(Packet.Roles.Select(role => (role.Uid, role.Key, role.Hash))))
                 Packet = Stage == SessionStage.Preparing
                     ? host with { Dps = Packet.Dps, Round = Packet.Round }
-                    : Packet with { Height = host.Height, Can = host.Can, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
+                    : Packet with { Height = host.Height, Can = host.Can, Queue = host.Queue, Posing = host.Posing, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
+            if (Packet.Queue != queue)
+                QueueChanges++;
             if (host.Start != 0 && Stage == SessionStage.Preparing)
                 Start(Math.Clamp(host.Start + offset.Value, now - 60_000, now + 10_000));
             // Only as it changes: read anew with every packet, the clips would move with each better guess of the other clock.
@@ -179,15 +269,24 @@ internal sealed class PairSession
         else if (Host && packet is JoinPacket join && join.Session == Id && invited.Find(person => person.Uid == uid) is { } person)
         {
             person.Can = join.Can;
-            var can = Without(Can.Speed) == null ? Packet.Can | Can.Speed : Packet.Can & ~Can.Speed;
+            var can = Packet.Can & ~Can.All | invited.Aggregate(Can.All, (all, one) => all & one.Can);
             if (can != Packet.Can)
                 Packet = Packet with { Can = can };
+            person.Offset = Math.Min(person.Offset, age);
+            if (person.Queue != join.Queue)
+            {
+                person.Queue = join.Queue;
+                QueueChanges++;
+            }
+            TellQueue();
+            person.Posing = join.Posing;
+            TellPosing();
             if (join.Ask is var (rate, seq) && seq != person.Asked)
             {
                 person.Asked = seq;
                 // Also at the speed it has: they wait for the answer. Not in the moment before the start, which has to stay the same for everyone.
                 if (Stage == SessionStage.Playing && now >= StartAt && Without(Can.Speed) == null)
-                    Set(rate, now);
+                    Set(Math.Max(rate, Slowest), now);
             }
             // Told on to everyone with the roles.
             if (join.Place is { } place)

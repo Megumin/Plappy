@@ -53,6 +53,12 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
 
     public ModData? Mod(string folder) => mods.GetValueOrDefault(folder);
 
+    /// <summary>
+    /// Whether what isn't here is gone. Not before the first scan is through, after one that failed, nor while another is due: the last one may
+    /// have come upon a mod that was just being replaced.
+    /// </summary>
+    public bool Settled => Root != null && Problem == null && !Scanning && Interlocked.Read(ref wanted) == 0;
+
     /// <summary>The files any mod has for a race's skeleton (its game path), whether the mod is on or not.</summary>
     public IReadOnlyCollection<string> Skeletons(string path) => skeletons.GetValueOrDefault(path) ?? [];
 

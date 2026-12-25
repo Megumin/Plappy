@@ -46,6 +46,7 @@ internal sealed unsafe class BridgeTools : IDisposable
     private volatile bool disposed;
 
     public required UiPreview Preview { private get; init; }
+    public required PlayQueue Queue { private get; init; }
 
     public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, Configuration config, Director director, Cast cast, PresetBook presets, LibraryStore library,
         WireMaker wires, PictureJob job, ActorPlayer player, PenumbraLink penumbra, GlamourerLink glamourer, SizesLink sizes, IObjectTable objects, IClientState client)
@@ -78,16 +79,25 @@ internal sealed unsafe class BridgeTools : IDisposable
               "search": { "type": "string", "description": "Part of the name; case doesn't matter." },
               "limit": { "type": "integer", "description": "The most to list. Default 20." } } } },
           { "name": "plappy_gpose",
-            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by. speed has the animation that plays go at speed times its own: returns problem (null when it was set) and state, whose playing has speed, speedProblem, pacedElsewhere (another plugin sets a clip's speed) and elapsed (seconds by the animation's own time).",
+            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by. speed has the animation that plays go at speed times its own: returns problem (null when it was set) and state, whose playing has speed, slowest (the slowest it can go: 1 for an emote that plays once), speedProblem, speedNote (what to know about the speeds there are), pacedElsewhere (another plugin sets a clip's speed) elapsed (seconds by the animation's own time) and loops (goes up each time the animation begins again; a loop is only watched while the playlist has an entry).",
             "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own", "move", "speed"] },
             "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own", "move", "speed"], "description": "Default state." },
-              "speed": { "type": "number", "description": "speed: 1 as the mod has it; held to 0.25 to 2." },
+              "speed": { "type": "number", "description": "speed: 1 as the mod has it; held to slowest (0.25, or 1 for an emote that plays once) to 2." },
               "person": { "type": "integer", "description": "move: whom, counted from 0 in the order the animation's people are placed (state's playing.people)." },
               "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" },
               "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own: the partner's id from state." },
               "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, copy_target, preset:<guid> or mcdf:<full path>." },
               "source": { "type": "string", "description": "add: copy_you, copy_target, preset:<guid> or mcdf:<full path>." } } } },
+          { "name": "plappy_playlist",
+            "description": "The playlist: what plays after the running animation, each entry with a timer. When the first entry's timer is out, it starts as the running animation loops. Every action returns problem (null when it was done), items in order (id, title, wait in seconds, added in Unix seconds, owner, mine, here: belongs in GPose or outside as you are now, away: passed over while its owner is in GPose or after someone said no, waiting: what the head waits for besides its timer, which is over by itself; it is tried again at every loop, or every 3 s with nothing playing), head (the id of the one that is next: the first that is here and not away), starting (with nothing playing, the title of the one that starts as soon as it can, else null), switchIn (seconds until the head's timer is out, 0 while it waits for the loop, null without a head or with nothing playing), atLoop, loops, clip (the looping clip's time and length in seconds, null while there is none or the playlist is empty), playing (the running animation's id), status and notice (the last the playlist gave, with its time in Unix ms). add puts an animation at the end: in GPose on the picks, else on you alone in role. set_wait changes an entry's timer. remove takes one out, clear all of yours. A copy_target pick stays a copy of whoever is the target at the add. skip has the head's timer out now, and tries one again that was refused. start plays the head while nothing plays.",
+            "writes": { "action": ["add", "remove", "set_wait", "skip", "start", "clear"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "add", "remove", "set_wait", "skip", "start", "clear"], "description": "Default state." },
+              "id": { "type": "string", "description": "add: the animation's id from plappy_animations. remove, set_wait: the entry's id." },
+              "wait": { "type": "integer", "description": "add, set_wait: seconds, 0 to 86400." },
+              "picks": { "type": "array", "items": { "type": "string" }, "description": "add in GPose: who takes each role, as for plappy_gpose play." },
+              "role": { "type": "integer", "description": "add outside GPose: your role, counted from 0. Default 0." } } } },
           { "name": "plappy_presets",
             "description": "Partner presets. lists (default) returns Penumbra's collections, Glamourer's designs and Customize+'s profiles (id and name) to pick from. keep saves one of Plappy's own presets, whole: a link left out is none. It returns problem, or the saved preset. remove deletes one of Plappy's own and returns whether it was there. keep and remove also remove a partner made from that preset.",
             "writes": { "action": ["keep", "remove"] },
@@ -136,6 +146,7 @@ internal sealed unsafe class BridgeTools : IDisposable
                 "plappy_animations" => Answer(() => Animations(arguments)),
                 "plappy_gpose" when Text(arguments, "action") == "play" => Play(arguments),
                 "plappy_gpose" => Answer(() => GPose(arguments)),
+                "plappy_playlist" => Answer(() => Playlist(arguments)),
                 "plappy_presets" => Answer(() => Presets(arguments)),
                 "plappy_pictures" => Answer(() => PictureTrial(arguments)),
                 _ => throw new ArgumentException($"Plappy has no test tool '{tool}'."),
@@ -161,7 +172,8 @@ internal sealed unsafe class BridgeTools : IDisposable
         you = director.YourIndex(),
         target = director.Target(),
         playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index }),
-            speed = director.Speed, speedProblem = director.SpeedProblem, pacedElsewhere = director.PacedElsewhere, elapsed = director.Elapsed },
+            speed = director.Speed, slowest = director.SlowestNow, speedProblem = director.SpeedProblem, speedNote = director.SpeedNote, pacedElsewhere = director.PacedElsewhere, elapsed = director.Elapsed,
+            loops = director.Loops },
         castProblem = cast.Problem,
         partners = cast.Actors.Select(Partner),
         scene = Enumerable.Range(200, 40).Select(Actor).OfType<object>(),
@@ -307,9 +319,7 @@ internal sealed unsafe class BridgeTools : IDisposable
     private string Play(JsonObject arguments)
     {
         var id = Needed(arguments, "id");
-        if (arguments["picks"] is not JsonArray list)
-            throw new ArgumentException("picks is missing.");
-        var picks = list.Select(pick => pick is JsonValue value && value.TryGetValue<string>(out var text) ? text : throw new ArgumentException("Every pick must be text.")).ToList();
+        var picks = Picks(arguments);
         for (var until = Environment.TickCount64 + ReadLimit; ; Thread.Sleep(50))
         {
             var last = Environment.TickCount64 >= until;
@@ -331,6 +341,10 @@ internal sealed unsafe class BridgeTools : IDisposable
         wires.Recheck(animation);
         return wires.Placed(animation) is { } placed ? (true, director.PlayInGPose(placed, [.. picks.Select(Pick)], null)) : (false, null);
     }
+
+    private static List<string> Picks(JsonObject arguments) => arguments["picks"] is JsonArray list
+        ? [.. list.Select(pick => pick is JsonValue value && value.TryGetValue<string>(out var text) ? text : throw new ArgumentException("Every pick must be text."))]
+        : throw new ArgumentException("picks is missing.");
 
     private CastPick Pick(string text)
     {
@@ -356,6 +370,59 @@ internal sealed unsafe class BridgeTools : IDisposable
     {
         var id = Number(arguments, "id") ?? throw new ArgumentException("id is missing: the partner's number from state.");
         return cast.Actors.FirstOrDefault(actor => actor.Id == id) ?? throw new ArgumentException($"There is no partner {id}.");
+    }
+
+    // ---- Playlist ----
+
+    private object Playlist(JsonObject arguments)
+    {
+        string? problem = null;
+        switch (Text(arguments, "action") ?? "state")
+        {
+            case "state":
+                break;
+            case "add":
+                var id = Needed(arguments, "id");
+                var animation = library.Find(id) ?? throw new ArgumentException($"The library has no animation '{id}'.");
+                CastPick[]? picks = client.IsGPosing ? [.. Picks(arguments).Select(Pick)] : null;
+                var role = picks == null ? Number(arguments, "role") ?? 0 : Math.Max(0, Array.FindIndex(picks, pick => pick is CastPick.You));
+                problem = Queue.Add(new PlayRequest(id, role, new string?[animation.Roles.Count], picks), animation.Name, Wait());
+                break;
+            case "remove":
+                Queue.Remove(Entry());
+                break;
+            case "set_wait":
+                Queue.SetWait(Entry(), Wait());
+                break;
+            case "skip":
+                Queue.Skip();
+                break;
+            case "start":
+                problem = Queue.Start();
+                break;
+            case "clear":
+                Queue.Clear();
+                break;
+            case var other:
+                throw new ArgumentException($"plappy_playlist has no action '{other}'.");
+        }
+        return new
+        {
+            problem,
+            items = Queue.Items.Select(item => new { id = item.Id, title = item.Title, wait = item.Wait, added = item.Added, owner = item.OwnerName, mine = item.Mine, here = item.Here, away = item.Away, waiting = item.Waiting }),
+            head = Queue.Head?.Id,
+            starting = Queue.Starting,
+            switchIn = Queue.SwitchIn,
+            atLoop = Queue.AtLoop,
+            loops = director.Loops,
+            clip = director.Clip is var (time, length) ? new { time, length } : null,
+            playing = director.PlayingId,
+            status = director.Status,
+            notice = Queue.LastNotice is var (at, text) ? new { at, text } : null,
+        };
+
+        int Wait() => Number(arguments, "wait") ?? throw new ArgumentException("wait is missing: seconds.");
+        string Entry() => Queue.Items.FirstOrDefault(item => item.Mine && item.Id == Needed(arguments, "id"))?.Id ?? throw new ArgumentException("The playlist has no such entry of yours.");
     }
 
     // ---- Presets ----

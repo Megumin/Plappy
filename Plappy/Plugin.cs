@@ -35,6 +35,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly WireMaker wires;
     private readonly Pictures pictures;
     private readonly PictureJob job;
+    private readonly PlayQueue queue;
     private readonly LibraryWindow library;
     private readonly SettingsWindow settings;
     private readonly PositionWindow position;
@@ -53,6 +54,8 @@ public sealed class Plugin : IDalamudPlugin
 
         var store = new LibraryStore(Path.Combine(folder, "library.json"));
         store.Load();
+        var playlists = new PlaylistBook(Path.Combine(folder, "playlists.json"));
+        playlists.Load();
         var book = new EmoteBook(data, log);
         penumbra = new PenumbraLink(pi, log);
         mods = new ModLibrary(config, penumbra, framework, log);
@@ -67,6 +70,8 @@ public sealed class Plugin : IDalamudPlugin
         wires = new WireMaker(Path.Combine(folder, "wireframes"), director, penumbra, mods, data, player, log);
         pictures = new Pictures(Path.Combine(folder, "pictures"), textures);
         job = new PictureJob(config, director, wires, player, pictures, store, gui, textures, readback, client, log);
+        var starter = new Starter(config, store, mods, wires, director, slappy, player, () => client.IsGPosing);
+        queue = new PlayQueue(director, starter, job, (e, text) => log.Error(e, text));
 
         host = new LinkUiHost(pi, log, new LinkUiOptions(Accent, FontAwesomeIcon.UserFriends));
         Hearts.Load(textures);
@@ -99,9 +104,12 @@ public sealed class Plugin : IDalamudPlugin
         {
             store.MoveMod(from, to);
             store.Save();
+            playlists.MoveMod(from, to);
+            queue.MoveMod(from, to);
         });
         slappy.Received += director.Receive;
         director.Notice += Tell;
+        queue.Notice += Tell;
         framework.Update += Tick;
         commands.AddHandler(Command, new CommandInfo((_, arguments) =>
         {
@@ -119,7 +127,7 @@ public sealed class Plugin : IDalamudPlugin
         var preview = new PreviewWindow();
         windows.AddWindow(preview);
         windows.AddWindow(preview.Panel);
-        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview) };
+        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Queue = queue };
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>
@@ -136,6 +144,7 @@ public sealed class Plugin : IDalamudPlugin
         {
             mods.Tick();
             director.Tick();
+            queue.Tick();
             wires.Tick();
             job.Tick();
         }
@@ -154,6 +163,7 @@ public sealed class Plugin : IDalamudPlugin
         framework.Update -= Tick;
         slappy.Received -= director.Receive;
         director.Notice -= Tell;
+        queue.Notice -= Tell;
         penumbra.LibraryChanged -= mods.Changed;
         pi.UiBuilder.OpenMainUi -= playing.Toggle;
         pi.UiBuilder.OpenConfigUi -= settings.Toggle;

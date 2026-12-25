@@ -44,6 +44,9 @@ internal class CastActor(int id, CastSource source, string name, string label)
     /// <summary>Why they failed, or null.</summary>
     public string? Problem { get; set; }
 
+    /// <summary>Whether they failed for the file they are made from, and always would.</summary>
+    public bool Broken { get; set; }
+
     /// <summary>What of their look didn't go on, which is no failure; null when all of it did.</summary>
     public string? Note { get; set; }
 
@@ -164,6 +167,52 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     }
 
     /// <summary>
+    /// Why partners from these sources couldn't be added once <paramref name="leaving"/> are gone, as far as that is known before; null when they
+    /// can. Whether the scene has room for another actor only shows as one is made. The indexes are as for <see cref="Add"/>.
+    /// </summary>
+    public Refusal? Refuses(IReadOnlyList<CastSource> added, IReadOnlyCollection<CastActor> leaving, int you, int target)
+    {
+        if (added.Count == 0)
+            return null;
+        if (Problem is { } closed)
+            return new Refusal(closed, Cause.User);
+        bool Goes(CastActor? actor) => actor is { Stage: CastStage.Failed } || actor != null && leaving.Contains(actor);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in added)
+        {
+            if (Gone(source) is { } gone)
+                return new Refusal(gone, Cause.Flaw);
+            if (source.Kind is CastKind.You or CastKind.Target && From(source, you, target) is var from && ActorPlayer.Body(player.At(from)) == null)
+                return ActorPlayer.Skeleton(player.At(from)) == null ? new Refusal("Who is to be copied isn't drawn yet.", Cause.Passing) : new Refusal(OnlyAdults, Cause.User);
+            if (source.Kind != CastKind.Preset || presets.Find(source.Preset) is not { } preset)
+                continue;
+            if (Unfit(preset) is { } unfit)
+                return new Refusal(unfit, Cause.Flaw);
+            if (!names.Add(preset.Name))
+                return new Refusal($"{preset.Name} can take one role only.", Cause.Flaw);
+            if (members.Exists(member => !Goes(member) && Same(member.Name)) || Enumerable.Range(FirstGPose, GPoseActors).Any(index => !Goes(At(index)) && Same(objects[index]?.Name.TextValue)))
+                return new Refusal(Taken(preset), Cause.User);
+
+            bool Same(string? name) => string.Equals(name, preset.Name, StringComparison.OrdinalIgnoreCase);
+        }
+        if (ActorPlayer.Skeleton(player.At(you)) == null)
+            return new Refusal("Your character isn't here yet.", Cause.Passing);
+        return members.Count(member => !Goes(member)) + added.Count > CastPlan.MostNew ? new Refusal(TooMany, Cause.User) : null;
+    }
+
+    private static readonly string TooMany = $"Plappy can add {CastPlan.MostNew} partners at most.";
+    private const string OnlyAdults = "The partner can only be copied from an adult player character.";
+
+    private static string Taken(PartnerPreset preset) => $"{preset.Name} is already in GPose. Pick them from the list.";
+
+    /// <summary>Why nobody can be called what a preset is, or null.</summary>
+    private string? Unfit(PartnerPreset preset) => PartnerPreset.Problem(preset.Name, [], preset.Id, objects.LocalPlayer?.Name.TextValue) is { } unfit ? $"{preset.Name}: {unfit}" : null;
+
+    /// <summary>Why nobody can be made from a source any more, or null.</summary>
+    private string? Gone(CastSource source) => source.Kind == CastKind.Preset && presets.Find(source.Preset) == null ? "This preset is gone."
+        : source.Kind == CastKind.Mcdf && !File.Exists(source.File) ? "The MCDF file isn't there any more." : null;
+
+    /// <summary>
     /// Adds a partner, who is ready some frames later. <paramref name="you"/>: your GPose copy's index. <paramref name="target"/>: the GPose
     /// target's, or -1. The partner, or why there is none.
     /// </summary>
@@ -180,30 +229,28 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
             return (null, "Your character isn't here yet.");
         var name = Names.FirstOrDefault(name => !Here(name));
         if (members.Count >= CastPlan.MostNew || name == null)
-            return (null, $"Plappy can add {CastPlan.MostNew} partners at most.");
+            return (null, TooMany);
         var from = From(source, you, target);
+        if (Gone(source) is { } gone)
+            return (null, gone);
         PartnerPreset? preset = null;
         string label;
         switch (source.Kind)
         {
             case CastKind.Preset:
-                preset = presets.Find(source.Preset);
-                if (preset == null)
-                    return (null, "This preset is gone.");
-                if (PartnerPreset.Problem(preset.Name, [], preset.Id, objects.LocalPlayer?.Name.TextValue) is { } unfit)
-                    return (null, $"{preset.Name}: {unfit}");
+                preset = presets.Find(source.Preset)!;
+                if (Unfit(preset) is { } unfit)
+                    return (null, unfit);
                 if (Here(preset.Name))
-                    return (null, $"{preset.Name} is already in GPose. Pick them from the list.");
+                    return (null, Taken(preset));
                 name = label = preset.Name;
                 break;
             case CastKind.Mcdf:
-                if (!File.Exists(source.File))
-                    return (null, "The MCDF file isn't there any more.");
                 label = Path.GetFileNameWithoutExtension(source.File);
                 break;
             default:
                 if (ActorPlayer.Body(player.At(from)) == null)
-                    return (null, "The partner can only be copied from an adult player character.");
+                    return (null, OnlyAdults);
                 label = from == you ? "Copy of you" : $"Copy of {objects[from]?.Name.TextValue}";
                 break;
         }
@@ -416,6 +463,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         }
         if (member.File.Result is not (Load: { } load, _))
         {
+            member.Broken = true;
             Fail(member, member.File.Result.Problem ?? "The MCDF file couldn't be read.");
             return;
         }
