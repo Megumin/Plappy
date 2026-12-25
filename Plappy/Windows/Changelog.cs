@@ -22,6 +22,7 @@ internal static class Changelog
             Entry("In GPose, Save places keeps where everyone stands with the animation."),
             Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),
             Entry("Fixed: Two people on the same Penumbra collection could both play the same role."),
+            Entry("Fixed: When a partner left during an animation, someone else who took their place in the game could be redrawn or posed on your screen as it ended."),
             Entry("Fixed: When an animation couldn't play on your side, for example without a skeleton mod it needs, you weren't told why."),
             Entry("Fixed: A repeating animation could drift apart between you and your partner over a long time."),
             Entry("Fixed: Opening GPose during an animation with a DPS could restart it on your GPose copies."),

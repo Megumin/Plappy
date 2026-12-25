@@ -129,6 +129,15 @@ internal sealed class PartnerPresetStore(string path)
         return false;
     }
 
+    /// <summary>Puts an assignment in the place of the one for its name and world; whether that is on disk. It counts from now on either way.</summary>
+    public bool Replace(OwnedAssignment assignment)
+    {
+        Retry();
+        owned[owned.FindIndex(other => other == Find(owned, assignment.Name, assignment.World))] = assignment;
+        Save();
+        return !unread && !unsaved;
+    }
+
     /// <summary>The assignment for this name on this world is gone, or the user's own again.</summary>
     public void Disown(string name, ushort world)
     {

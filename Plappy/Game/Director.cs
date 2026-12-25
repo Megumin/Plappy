@@ -207,9 +207,11 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return you < 0 ? "Your character isn't here yet." : "Only adult player characters can take part.";
         if (!picks.OfType<CastPick.Actor>().All(Holds))
             return "Someone you picked has left the scene.";
-        // A copy of an earlier target, or of a preset as it was before, makes room for the one asked for now, unless it is picked or targeted itself.
-        foreach (var old in cast.Actors.Where(actor => actor.Index != target && !cast.Fits(actor, you, target) && picks.OfType<CastPick.New>().Any(pick => pick.Source == actor.Source) &&
-                     !picks.OfType<CastPick.Actor>().Any(pick => pick.Index == actor.Index)).ToList())
+        // A copy of an earlier target, or of a preset as it was before, makes room for the one asked for now, unless it is picked itself. Nor does
+        // the target while a copy of the target is asked for: that is copied from it.
+        var copied = picks.OfType<CastPick.New>().Any(pick => pick.Source.Kind == CastKind.Target);
+        foreach (var old in cast.Actors.Where(actor => (actor.Index != target || !copied) && !cast.Fits(actor, you, target) &&
+                     picks.OfType<CastPick.New>().Any(pick => pick.Source == actor.Source) && !picks.OfType<CastPick.Actor>().Any(pick => pick.Index == actor.Index)).ToList())
             cast.Remove(old);
         var seats = Seats(picks, you, target);
         var added = new List<CastActor>();
@@ -953,7 +955,10 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return;
         foreach (var person in on.People)
             if (!person.You && person.Index >= 0 && objects[person.Index]?.EntityId != person.Entity)
+            {
+                player.Forget(person.Index);
                 person.Index = -1;
+            }
     }
 
     /// <summary>Whether this client has looked for every role's file in its own mods, found or not.</summary>

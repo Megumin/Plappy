@@ -120,13 +120,14 @@ internal sealed class PenumbraLink : IDisposable
 
     /// <summary>
     /// Assigns a collection to an actor's name, or takes the assignment away with null. Penumbra saves it, so whoever does this undoes it. An actor
-    /// Penumbra ties to another (<see cref="ParentOf"/>) would have it assigned to that one. Whether it is so now.
+    /// Penumbra ties to another (<see cref="ParentOf"/>) would have it assigned to that one. Done when it is so now.
     /// </summary>
-    public bool Assign(int index, Guid? collection)
+    public AssignAnswer Assign(int index, Guid? collection)
     {
         var code = PenumbraApiEc.UnknownError;
         return Did(() => code = setCollection.Invoke(index, collection, true, true).Item1, "assign a collection") &&
-            (code == PenumbraApiEc.Success || AssignedTo(index) is (true, var now) && now == collection);
+            (code == PenumbraApiEc.Success || AssignedTo(index) is (true, var now) && now == collection) ? AssignAnswer.Done
+            : code == PenumbraApiEc.CollectionMissing ? AssignAnswer.Missing : AssignAnswer.Failed;
     }
 
     /// <summary>The options a collection has on in a mod, by group; null when the mod is off there.</summary>

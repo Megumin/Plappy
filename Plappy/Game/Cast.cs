@@ -228,9 +228,9 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         }
     }
 
-    /// <summary>Whether someone in the scene has the name, whoever added them, or a partner still to come.</summary>
-    private bool Here(string name) => members.Exists(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase)) ||
-        Enumerable.Range(FirstGPose, GPoseActors).Any(index => string.Equals(objects[index]?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase));
+    /// <summary>Whether someone in the scene but the actor at <paramref name="except"/> has the name, whoever added them, or a partner still to come.</summary>
+    private bool Here(string name, int except = -1) => members.Exists(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase)) ||
+        Enumerable.Range(FirstGPose, GPoseActors).Any(index => index != except && string.Equals(objects[index]?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase));
 
     private string Unlike(string label)
     {
@@ -282,7 +282,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     private bool Assign(Member member, Guid collection)
     {
         member.World = spawner.At(member.Index)->HomeWorld;
-        return member.Assigned = assignments.Assign(member.Name, member.World, () => penumbra.AssignedTo(member.Index), () => penumbra.Assign(member.Index, collection));
+        return member.Assigned = assignments.Assign(member.Name, member.World, collection, () => penumbra.AssignedTo(member.Index),
+            () => penumbra.Assign(member.Index, collection) == AssignAnswer.Done);
     }
 
     /// <summary>Every framework tick, also while nothing plays: moves each partner a step on, and removes them all once GPose is over.</summary>
@@ -480,6 +481,12 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         return member.Collection ?? (member.Copies ? Untie(member) : member.Collection = penumbra.CopyOf(member.Index, member.Name, true));
     }
 
+    /// <summary>
+    /// The collection only this partner has, null for none. For a name with an assignment Penumbra names the assigned one, though one in memory
+    /// goes before it.
+    /// </summary>
+    public Guid? CollectionOf(CastActor actor) => At(actor.Index) is { } member && member == actor ? member.Collection : null;
+
     private static void Begin(Member member, CastStage stage) => (member.Stage, member.Since, member.Frames, member.Gone) = (stage, 0, 0, false);
 
     private static void Fail(Member member, string why) => (member.Stage, member.Problem) = (CastStage.Failed, why);
@@ -519,19 +526,21 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     /// <summary>
     /// Takes back what was put on a partner, then deletes the actor. Each step that fails is logged and the next runs. For an actor that went by
     /// itself only what doesn't need the object is taken back, since its index may hold another by now: an assignment stays recorded for the next
-    /// partner to go (<see cref="ClearLeftovers"/>).
+    /// partner to go (<see cref="ClearLeftovers"/>), as does one that someone else of that name still has.
     /// </summary>
     private void Undo(Member member)
     {
         var here = At(member.Index) == member;
         members.Remove(member);
+        // Another plugin's actor of that name, as of the same preset in Instant Edit, has the assignment and the look by it too: both stay.
+        var shared = Here(member.Name, here ? member.Index : -1);
         if (member.Stage != CastStage.Failed)
             Fail(member, $"{member.Label} left the scene.");
         if (member.Profile is { } profile)
             Guarded("the profile", () => sizes.Delete(profile));
-        if (member.Looked)
+        if (member.Looked && !shared)
             Guarded("the look", () => glamourer.Forget(member.Name));
-        if (here && member.Assigned)
+        if (here && member.Assigned && !shared)
             Guarded("the assignment", () => Unassign(member));
         if (here)
             Guarded("earlier assignments", () => ClearLeftovers(member));
@@ -558,7 +567,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     private bool GiveBack(int index, string name, ushort world)
     {
         spawner.Rename(index, name, world);
-        return assignments.TakeBack(name, world, previous => penumbra.Assign(index, previous));
+        return assignments.TakeBack(name, world, () => penumbra.AssignedTo(index), previous => penumbra.Assign(index, previous));
     }
 
     /// <summary>
@@ -569,7 +578,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     private void ClearLeftovers(Member leaving)
     {
         // The one leaving is still in the scene, so its own name isn't among them either.
-        var left = assignments.Left(Here);
+        var left = assignments.Left(name => Here(name));
         if (left.Count == 0 || !penumbra.Ready)
             return;
         // A copy still counts as who it was copied from, whose own assignment this would take away.
@@ -577,8 +586,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
             penumbra.SetParent(leaving.Index, leaving.Index);
         if (!Itself(leaving.Index))
             return;
-        foreach (var (name, world, _) in left)
-            GiveBack(leaving.Index, name, world);
+        foreach (var record in left)
+            GiveBack(leaving.Index, record.Name, record.World);
     }
 
     /// <summary>Stops reading a partner's MCDF, and deletes the files it brought once that is over.</summary>

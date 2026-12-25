@@ -198,6 +198,11 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
             character->Timeline.TimelineSequencer.PlayTimeline(hold.Base != 0 ? hold.Base : hold.Before != 0 ? hold.Before : Idle);
     }
 
+    /// <summary>
+    /// Drops the hold at an index where someone else is by now, and writes nothing to them: they may have the same address as the one who was held.
+    /// </summary>
+    public void Forget(int index) => held.Remove(index);
+
     public void ReleaseAll()
     {
         foreach (var index in held.Keys.ToArray())

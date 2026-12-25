@@ -60,8 +60,8 @@ internal static class PresetScenarios
         store.Keep(kept);
         Check(Open(path).Presets.SequenceEqual([kept, second]), "kept again, it stays in its place");
 
-        var owned = new OwnedAssignment("Partner Two", 40, Guid.NewGuid());
-        Check(store.Own(owned) && store.Own(new OwnedAssignment("partner two", 40, null)), "an assignment of Plappy's");
+        var owned = new OwnedAssignment("Partner Two", 40, Guid.NewGuid(), Guid.NewGuid());
+        Check(store.Own(owned) && store.Own(new OwnedAssignment("partner two", 40, null, Guid.NewGuid())), "an assignment of Plappy's");
         var again = Open(path);
         Check(again.Owned.SequenceEqual([owned]) && again.Owns("PARTNER TWO", 40) == owned && again.Owns("Partner Two", 41) == null && again.Owns("Partner Three", 40) == null,
             "saved once, as it was first, and found in any case");
@@ -121,11 +121,11 @@ internal static class PresetScenarios
             store = Open(path);
             store.Keep(added);
             Check(store.Problem != null && store.Presets.SequenceEqual([added]), "a file another program has can't be read, and isn't written over");
-            Check(!store.Own(new OwnedAssignment("Partner One", 40, last)) && store.Owned.Count == 0, "nor is an assignment kept that isn't on disk");
+            Check(!store.Own(new OwnedAssignment("Partner One", 40, last, good)) && store.Owned.Count == 0, "nor is an assignment kept that isn't on disk");
         }
-        Check(store.Own(new OwnedAssignment("Partner One", 40, last)), "with the next change it is read");
+        Check(store.Own(new OwnedAssignment("Partner One", 40, last, good)), "with the next change it is read");
         store = Open(path);
-        Check(store.Problem == null && store.Presets.Select(preset => preset.Id).SequenceEqual([good, added.Id]) && store.Owned.SequenceEqual([new OwnedAssignment("Partner One", 40, null)]),
+        Check(store.Problem == null && store.Presets.Select(preset => preset.Id).SequenceEqual([good, added.Id]) && store.Owned.SequenceEqual([new OwnedAssignment("Partner One", 40, null, null)]),
             "what was changed since is put over it, and the assignment that was there is the one that counts");
     });
 
