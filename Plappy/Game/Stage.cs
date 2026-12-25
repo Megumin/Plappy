@@ -121,6 +121,12 @@ internal sealed class Participant
     /// <summary>Since when they have been seen playing it without a break; 0 before, and once it was played for them again.</summary>
     public long ShownSince { get; set; }
 
+    /// <summary>For while the animation is played for them here: whether its prop missed its start.</summary>
+    public LateProp Prop { get; } = new();
+
+    /// <summary>Whether an emote that plays once is to begin again for them with the next <see cref="Stage.Play"/>.</summary>
+    public bool Again { get; set; }
+
     /// <summary>What their body really played when it was last played for them here instead (0 for nothing).</summary>
     public ushort Instead { get; set; }
 
@@ -399,6 +405,15 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
         return back;
     }
 
+    /// <summary>
+    /// A new round begins, before anyone's clip goes by the shared clock again. One that Slappy still plays goes on: it takes its own time.
+    /// </summary>
+    public void NextRound()
+    {
+        foreach (var person in people)
+            person.Again = person.Index >= 0 && !player.Unfinished(person.Index);
+    }
+
     /// <summary>Why one of the person's clips isn't safe on their body as it is now, or null.</summary>
     private string? Problem(Participant person) => person.Files!.Paps.Values.Select(file => player.Problem(person.Index, file)).FirstOrDefault(why => why != null);
 
@@ -424,19 +439,29 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
             var drawn = ActorPlayer.Skeleton(player.At(person.Index)) != null;
             var redrawn = drawn && person.Undrawn;
             person.Undrawn = !drawn;
+            if (redrawn)
+                person.Prop.Reset();
+            var here = on && drawn && person.Detour == null && player.Holds(person.Index);
+            // An emote that played once may stay on at its end, as on you in GPose: nothing but this starts it over. Where the game took it off it
+            // has been put on again by now, and is at its beginning.
+            var over = here && person.Again && !timeline.Loops && player.Clip(person.Index, files.Main) is var (_, time, length) && time > length / 2;
+            person.Again = false;
+            var late = here && !over && person.Prop.Due(player.PropStands(person.Index, files.Extra.Keys), now);
             // Whoever comes back joins in where the others are by then, also when their speed has changed meanwhile.
-            if ((!on || redrawn) && people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 }) is { } leads)
+            if ((!on || redrawn || late) && people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 }) is { } leads)
                 player.Follow(person.Index, leads.Index);
             if (person.Detour != null)
                 continue;
             // Held from here already, there is no emote of their own to wait for: this one played once and starts over.
-            if (!on && (force || player.Holds(person.Index) || now - person.OffSince > OwnTime))
+            if (over || late || !on && (force || player.Holds(person.Index) || now - person.OffSince > OwnTime))
             {
                 // Checked again: they may have been redrawn into another body since.
                 if (Problem(person) == null)
                 {
                     if (!player.Holds(person.Index))
                         person.Instead = player.Playing(person.Index);
+                    if (!late)
+                        person.Prop.Reset();
                     player.Force(person.Index, timeline.Id);
                     person.OffSince = now;
                     person.ShownSince = 0;
@@ -447,7 +472,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
                 continue;
             player.Keep(person.Index, files.Main, elapsed, rate, person.Lead, timeline.Loops,
                 people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 } && player.OwnPace(other.Index))?.Index ?? -1);
-            player.KeepProps(person.Index, files.Main, rate, timeline.Loops);
+            player.KeepProps(person.Index, files.Main, timeline.Loops);
         }
         if (now < nextLook)
             return;

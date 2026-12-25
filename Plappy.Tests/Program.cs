@@ -102,6 +102,8 @@ Support.Run(TimelineScenarios.Uncalled);
 Support.Run(TimelineScenarios.OnTheClip);
 Support.Run(TimelineScenarios.PropTimes);
 Support.Run(TimelineScenarios.PropSpeeds);
+Support.Run(TimelineScenarios.PropLate);
+Support.Run(TimelineScenarios.OnceMore);
 Support.Run(QueueScenarios.Order);
 Support.Run(QueueScenarios.Timer);
 Support.Run(QueueScenarios.Loops);

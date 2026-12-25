@@ -53,9 +53,10 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
             seen = playing.Max(one => one.Time);
         // Put on again in the middle of the animation, it stands at its very beginning for that frame. Taken for a hold, it would go on from there,
         // behind the clock.
-        if (playing.Contains((0, 0)))
+        // One that has played once stands at its end until it is put on again, which is nobody's hold either.
+        if (playing.Any(Rests))
         {
-            playing = [.. playing.Where(one => one != (0, 0))];
+            playing = [.. playing.Where(one => !Rests(one))];
             if (playing.Count == 0)
                 return null;
         }
@@ -98,6 +99,8 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
         var now = playing.MinBy(one => Math.Abs(Phase.Error(one.Time, target, duration, loops))).Time;
         GoOnFrom(now);
         return now;
+
+        bool Rests((float Time, float Speed) one) => one.Speed == 0 && (one.Time == 0 || !loops && !theirs && one.Time >= duration - Phase.Tolerance);
 
         void Write()
         {

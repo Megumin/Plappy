@@ -79,24 +79,23 @@ internal static class TimelineScenarios
         Same((false, true), (watch.Look(true, true, true, late * 32), watch.Works), "but from the next one on");
     }
 
-    /// <summary>The clips' side of it: they read 1, or the timeline's speed if the game puts that on them. Neither is someone else's.</summary>
+    /// <summary>The clips' side of it: the game puts the timeline's speed on them a frame after they begin at 1. Neither is someone else's.</summary>
     public static void OnTheClip()
     {
-        foreach (var (reads, name) in new[] { (1f, "left at 1"), (.5f, "at the timeline's speed") })
+        var pace = new ClipPace();
+        var elapsed = 0f;
+        for (var frame = 0; frame < 20; frame++, elapsed += .008f)
         {
-            var pace = new ClipPace();
-            var elapsed = 0f;
-            for (var frame = 0; frame < 20; frame++, elapsed += .008f)
-                pace.Next([(elapsed, frame == 0 ? 1 : reads)], elapsed, 0, 4, true, rate: .5f);
-            Same((false, false), (pace.Paced, pace.Frozen), $"{name}, a clip is Plappy's");
-            Near(1, pace.Next([(3, reads)], 1, 0, 4, true, rate: .5f)!.Value, 1e-6f, $"{name}, it goes by the clock");
-            pace.Next([(1, reads * 2)], 1, 0, 4, true, rate: .5f, theirs: true);
-            Check(pace.Paced, $"{name}, Slappy's speed on top of it is Slappy's");
-            pace.Next([(1.5f, reads)], 1.25, 0, 4, true, rate: .5f);
-            Check(!pace.Paced, $"{name}, it is Plappy's again when Slappy lets go");
-            // What Keep hands on when the timelines themselves are stopped.
-            Check(pace.Next([(1.5f, 0)], 1.4, 0, 4, true, rate: .5f) == null && pace.Frozen, $"{name}, a stopped timeline isn't moved on");
+            pace.Next([(elapsed, frame == 0 ? 1 : .5f)], elapsed, 0, 4, true, rate: .5f);
+            Same((false, false), (pace.Paced, pace.Frozen), $"a clip is Plappy's in frame {frame}");
         }
+        Near(1, pace.Next([(3, .5f)], 1, 0, 4, true, rate: .5f)!.Value, 1e-6f, "it goes by the clock");
+        pace.Next([(1, 1)], 1, 0, 4, true, rate: .5f, theirs: true);
+        Check(pace.Paced, "Slappy's speed on top of it is Slappy's");
+        pace.Next([(1.5f, .5f)], 1.25, 0, 4, true, rate: .5f);
+        Check(!pace.Paced, "it is Plappy's again when Slappy lets go");
+        // What Keep hands on when the timelines themselves are stopped.
+        Check(pace.Next([(1.5f, 0)], 1.4, 0, 4, true, rate: .5f) == null && pace.Frozen, "a stopped timeline isn't moved on");
     }
 
     public static void PropTimes()
@@ -122,8 +121,38 @@ internal static class TimelineScenarios
         Same((.5f, 2f), (Of(1, .5f), Of(1, 2)), "a prop gets the speed of the body's clip");
         Same((null, null), (Of(1, 1), Of(.5f, .5f)), "which it mostly has");
         Same(1f, Of(.5f, 1), "and gives it back with the body");
-        Same((.5f, 1f, null), (PropPace.Speed(new(3, 1, 65), new(3, 1, 65), .5f), PropPace.Speed(new(3, .5f, 65), new(3, 2, 65), .5f), PropPace.Speed(new(3, .5f, 65), new(3, 1, 65), .5f)),
-            "with the rate on top when its timeline doesn't go along");
         Same((null, null, null), (Of(1, .5f, 5.733f), Of(0, .5f), Of(1, 0)), "not one of another length, one that is over, nor beside a body that is held");
+    }
+
+    /// <summary>A prop that wasn't there yet when its motion was to begin.</summary>
+    public static void PropLate()
+    {
+        const long wait = LateProp.Patience;
+        var prop = new LateProp();
+        Check(!prop.Due(false, 0) && !prop.Due(false, wait * 5), "without a prop, or with one that moves, there is nothing to do");
+        Check(!prop.Due(true, wait * 5) && !prop.Due(true, wait * 6 - 1), "one that stands gets a moment");
+        Check(prop.Due(true, wait * 6), "then the animation is played again");
+        Check(!prop.Due(true, wait * 6 + 16) && !prop.Due(false, wait * 7) && !prop.Due(true, wait * 8) && !prop.Due(true, wait * 20), "only once, also when it stands again");
+        prop.Reset();
+        Check(!prop.Due(true, wait * 21) && prop.Due(true, wait * 22), "but anew for the next body");
+        prop.Reset();
+        Check(!prop.Due(true, wait * 30) && !prop.Due(false, wait * 31 - 1) && !prop.Due(true, wait * 31) && prop.Due(true, wait * 32), "the moment counts from when it stood last");
+    }
+
+    /// <summary>An emote that plays once and stays on at its end, from one round to the next.</summary>
+    public static void OnceMore()
+    {
+        var pace = new ClipPace();
+        for (var frame = 1; frame <= 252; frame++)
+            pace.Next([(frame / 60f, 1)], frame / 60.0, 0, 4.2f, false);
+        Check(pace.Next([(4.2f, 0)], 4.21, 0, 4.2f, false) == null && pace is { Paced: false, Frozen: false, Speed: null }, "at its end it isn't held by anyone");
+        Near(.1f, pace.Next([(4.2f, 0), (.3f, 1)], .1, 0, 4.2f, false) ?? -1, 1e-6f, "put on again, it goes by the clock from the first frame, whatever fades out beside it");
+        Check(!pace.Paced, "which is Plappy's");
+        Check(pace.Next([(2, 0)], 2, 0, 4.2f, false) == null && pace.Frozen, "a stop in the middle is still a hold");
+
+        var climax = new ClipPace();
+        climax.Next([(1, 1)], 1, 0, 4.2f, false);
+        climax.Next([(4.2f, 0)], 2, 0, 4.2f, false, theirs: true);
+        Check(climax.Frozen, "and so is one at the end by Slappy's own word");
     }
 }

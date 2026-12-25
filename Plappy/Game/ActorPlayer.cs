@@ -17,6 +17,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     private const ushort Idle = 3;
     private const float DurationTolerance = 1e-3f;
     private const int MaxControls = 64;
+    // A draw object's load state once it is there with all it needs.
+    private const byte Loaded = 3;
 
     private sealed record Held(nint Address, CharacterModes Mode, byte ModeParam, ushort Base, ushort Before, (int, int) Size, ushort Timeline);
 
@@ -306,12 +308,6 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     /// <summary>Whether an animation's speed goes on the timelines, and not on the clips one by one.</summary>
     public bool Timed => timelines.Works;
 
-    /// <summary>
-    /// For one test in the game, then it goes: whether a prop outside GPose gets the rate on its clip while the timelines have it. There the game
-    /// puts a timeline's speed on the body's own only, and it isn't known whether the prop's clip goes along.
-    /// </summary>
-    public bool PropRate { get; set; }
-
     /// <summary>Every tick, before anything plays: whether the timelines' speed can be set. <paramref name="idle"/>: nothing plays.</summary>
     public void LookAtTimelines(bool idle, long now) => timelines.Look(idle, Skeleton(At(0)) != null, now);
 
@@ -425,8 +421,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     /// (<see cref="ClipPace"/>). Whether one of them was there. A clip is known by its length. <paramref name="clock"/>: an actor with a pace of
     /// its own (<see cref="OwnPace"/>), whose clock they go by once their speed is their own again; -1 for none.
     /// <para>
-    /// With the speed on the timelines (<see cref="Time"/>) the clips are left at 1, or at the rate where the game puts that on them as well: both
-    /// pass for Plappy's. Only one from before that someone puts back is brought up to date.
+    /// With the speed on the timelines (<see cref="Time"/>) the game puts it on the clips by itself, so mostly it is there already. Written all
+    /// the same: a clip that has just begun, or that someone puts back to a speed from before, has another.
     /// </para>
     /// </summary>
     public bool Keep(int index, string file, double elapsed, float rate, float lead, bool loops, int clock)
@@ -454,11 +450,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
             var next = pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock), rate, theirs);
             if (pace.Speed is { } speed)
                 foreach (var pointer in ours)
-                {
-                    var control = (hkaDefaultAnimationControl*)pointer;
-                    if (!timelines.Works || !WrittenSpeeds.Same(control->PlaybackSpeed, 1))
-                        control->PlaybackSpeed = speed;
-                }
+                    ((hkaDefaultAnimationControl*)pointer)->PlaybackSpeed = speed;
             if (next is not { } target)
                 continue;
             foreach (var pointer in same)
@@ -475,17 +467,16 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     /// Has the actor's props that were made to go with the clip of <paramref name="file"/> stay with it (<see cref="PropPace"/>): one that comes
     /// back with a redraw begins from its start, and none has a speed that is set on the body's clip. After <see cref="Keep"/>.
     /// </summary>
-    public void KeepProps(int index, string file, float rate, bool loops)
+    public void KeepProps(int index, string file, bool loops)
     {
         if (Stopped(index) || Clip(index, file) is not var (control, time, length))
             return;
         var body = new PlayingClip(time, ((hkaDefaultAnimationControl*)control)->PlaybackSpeed, length);
-        var alone = PropRate && Timed && index < FirstGPose ? rate : 1;
         foreach (var (_, pointer, _) in Props(At(index)))
         {
             var prop = (hkaDefaultAnimationControl*)pointer;
             var playing = Playing(pointer);
-            if (PropPace.Speed(playing, body, alone) is { } speed)
+            if (PropPace.Speed(playing, body) is { } speed)
             {
                 prop->PlaybackSpeed = speed;
                 if (WrittenSpeeds.Same(speed, 1))
@@ -501,6 +492,33 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     /// <summary>The clips on the props an actor has, by the weapon slot they are in.</summary>
     public List<(int Slot, PlayingClip Clip)> PropClips(int index) => [.. Props(At(index)).Select(one => (one.Slot, Playing(one.Control)))];
 
+    /// <summary>
+    /// Whether something an emote gives the actor is drawn and stands still, though one of the <paramref name="files"/> (game paths) has its
+    /// motion.
+    /// </summary>
+    public bool PropStands(int index, IEnumerable<string> files)
+    {
+        var character = At(index);
+        if (Skeleton(character) == null)
+            return false;
+        // The first two are the actor's own weapons.
+        for (var slot = 2; slot < character->DrawData.WeaponData.Length; slot++)
+            if (Prop(character, slot) is var drawn && drawn != null && drawn->LoadState == Loaded && Controls(drawn).Count == 0 &&
+                $"chara/weapon/w{character->DrawData.WeaponData[slot].ModelId.Id:D4}/" is var its && files.Any(file => file.StartsWith(its, StringComparison.Ordinal) && file.EndsWith(".pap", StringComparison.Ordinal)))
+                return true;
+        return false;
+    }
+
+    // What is drawn in one of the actor's weapon slots, with its skeleton; null for nothing.
+    private static CharacterBase* Prop(Character* character, int slot)
+    {
+        var drawn = character->DrawData.WeaponData[slot].DrawData.DrawObject;
+        if (drawn == null || drawn->Object.GetObjectType() != ObjectType.CharacterBase)
+            return null;
+        var skeleton = ((CharacterBase*)drawn)->Skeleton;
+        return skeleton == null || skeleton->PartialSkeletonCount < 1 || skeleton->PartialSkeletons == null ? null : (CharacterBase*)drawn;
+    }
+
     private static PlayingClip Playing(nint pointer)
     {
         var control = (hkaDefaultAnimationControl*)pointer;
@@ -513,16 +531,12 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
         var found = new List<(int Slot, nint Control, float Length)>();
         if (Skeleton(character) == null)
             return found;
-        var slots = character->DrawData.WeaponData;
-        for (var slot = 0; slot < slots.Length; slot++)
+        for (var slot = 0; slot < character->DrawData.WeaponData.Length; slot++)
         {
-            var drawn = slots[slot].DrawData.DrawObject;
-            if (drawn == null || drawn->Object.GetObjectType() != ObjectType.CharacterBase)
+            var drawn = Prop(character, slot);
+            if (drawn == null)
                 continue;
-            var skeleton = ((CharacterBase*)drawn)->Skeleton;
-            if (skeleton == null || skeleton->PartialSkeletonCount < 1 || skeleton->PartialSkeletons == null)
-                continue;
-            foreach (var (control, length) in Controls((CharacterBase*)drawn))
+            foreach (var (control, length) in Controls(drawn))
                 if (((hkaDefaultAnimationControl*)control)->EaseStatus is not (hkaDefaultAnimationControl.EaseStatusEnum.EasingOut or hkaDefaultAnimationControl.EaseStatusEnum.EasedOut))
                     found.Add((slot, control, length));
         }
