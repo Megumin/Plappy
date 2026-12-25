@@ -1,6 +1,7 @@
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
 using FFXIVClientStructs.FFXIV.Client.Graphics.Scene;
+using FFXIVClientStructs.FFXIV.Client.System.Framework;
 using FFXIVClientStructs.Havok.Animation.Playback.Control.Default;
 using Plappy.Library;
 using Plappy.Sync;
@@ -20,9 +21,14 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     // A draw object's load state once it is there with all it needs.
     private const byte Loaded = 3;
 
-    private sealed record Held(nint Address, CharacterModes Mode, byte ModeParam, ushort Base, ushort Before, (int, int) Size, ushort Timeline);
+    // Rest: what Plappy has the actor play once nothing else does.
+    private sealed record Held(nint Address, CharacterModes Mode, byte ModeParam, ushort Base, ushort Before, (int, int) Size, ushort Rest);
 
     private readonly Dictionary<int, Held> held = [];
+    // The holds of GPose actors whose body went, for HoldAgain.
+    private readonly Dictionary<int, Held> lost = [];
+    // Emotes that begin with the next frame.
+    private readonly Dictionary<int, (nint Address, (int Bones, int Floats) Size, ushort Timeline, uint Frame)> starting = [];
     // By the actor and the clip's length.
     private readonly Dictionary<(int Index, float Length), ClipPace> paces = [];
     // The speeds that were written on clips no longer kept in time, on whom, and on which controls: for as long as one of those is there.
@@ -158,35 +164,101 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     /// <summary>Whether Plappy holds a timeline on the actor.</summary>
     public bool Holds(int index) => held.ContainsKey(index);
 
-    /// <summary>Plays a timeline on the actor and holds it there; the caller has checked <see cref="Problem"/>.</summary>
-    public void Force(int index, ushort timeline)
+    /// <summary>
+    /// Has the actor play an emote that plays once from its beginning, whatever it plays now, that emote itself included; the caller has checked
+    /// <see cref="Problem"/>. The idle goes in between for a frame, which nobody sees: over itself, the game may go on with the clip that is
+    /// there. It is also what the actor rests in afterwards. Held on the emote itself, the game would put that on again as soon as it is over.
+    /// </summary>
+    public void Restart(int index, ushort timeline)
+    {
+        starting.Remove(index);
+        var character = At(index);
+        if (Skeleton(character) is not { } size)
+            return;
+        Force(index, Idle, Idle);
+        starting[index] = ((nint)character, size, timeline, Framework.Instance()->FrameCounter);
+    }
+
+    // On a body that has changed meanwhile nobody checked the clip: whoever wants it played asks again.
+    private void Start()
+    {
+        foreach (var (index, start) in starting.ToArray())
+        {
+            if (start.Frame == Framework.Instance()->FrameCounter)
+                continue;
+            starting.Remove(index);
+            if (At(index) is var character && (nint)character == start.Address && Skeleton(character) == start.Size)
+                Force(index, start.Timeline, Idle);
+        }
+    }
+
+    /// <summary>What an actor's body is on, for the test tool: its timeline, the base one, the mode, and the controls of the clips of a file.</summary>
+    public (ushort Timeline, ushort Base, string Mode, List<(float Time, float Speed, float Length, string Ease)> Clips)? Body(int index, string? file)
+    {
+        var character = At(index);
+        if (character == null)
+            return null;
+        return (Playing(index), character->Timeline.BaseOverride, character->Mode.ToString(), file == null ? [] : [.. Controls(character, file).Select(one =>
+        {
+            var control = (hkaDefaultAnimationControl*)one.Control;
+            return (control->LocalTime, control->PlaybackSpeed, one.Length, control->EaseStatus.ToString());
+        })]);
+    }
+
+    /// <summary>Plays a timeline that loops on the actor and holds it there; the caller has checked <see cref="Problem"/>.</summary>
+    public void Force(int index, ushort timeline) => Force(index, timeline, timeline);
+
+    private void Force(int index, ushort timeline, ushort rest)
     {
         var character = At(index);
         if (Skeleton(character) is not { } size)
             return;
         var before = held.GetValueOrDefault(index) is { } known && known.Address == (nint)character
-            ? known with { Size = size, Timeline = timeline }
-            : new Held((nint)character, character->Mode, character->ModeParam, character->Timeline.BaseOverride, Playing(index), size, timeline);
+            ? known with { Size = size, Rest = rest }
+            : new Held((nint)character, character->Mode, character->ModeParam, character->Timeline.BaseOverride, Playing(index), size, rest);
         held[index] = before;
+        lost.Remove(index);
         character->SetMode(CharacterModes.AnimLock, 0);
-        character->Timeline.BaseOverride = timeline;
+        character->Timeline.BaseOverride = rest;
         character->Timeline.TimelineSequencer.PlayTimeline(timeline);
+    }
+
+    /// <summary>Whether the hold came off a GPose actor with its body, and is still off (<see cref="HoldAgain"/>).</summary>
+    public bool Lost(int index) => lost.ContainsKey(index);
+
+    /// <summary>
+    /// Holds a GPose actor as before its redraw and starts nothing: the game has brought the emote back by itself. GPose begins your own last
+    /// emote over again while your mode is the normal one, so without this it would start twice. The caller has checked <see cref="Problem"/>.
+    /// </summary>
+    public void HoldAgain(int index)
+    {
+        if (!lost.Remove(index, out var hold))
+            return;
+        var character = At(index);
+        // With another mode or base than it was given back, it is someone else's by now.
+        if ((nint)character != hold.Address || Skeleton(character) is not { } size || character->Mode != hold.Mode || character->Timeline.BaseOverride != hold.Base)
+            return;
+        held[index] = hold with { Size = size };
+        character->SetMode(CharacterModes.AnimLock, 0);
+        character->Timeline.BaseOverride = hold.Rest;
     }
 
     /// <summary>Whether another plugin has put a timeline of its own on an actor that is held.</summary>
     public bool Overruled(int index) =>
         held.TryGetValue(index, out var hold) && At(index) is var character && character != null && (nint)character == hold.Address &&
-        character->Timeline.BaseOverride != 0 && character->Timeline.BaseOverride != hold.Timeline;
+        character->Timeline.BaseOverride != 0 && character->Timeline.BaseOverride != hold.Rest;
 
     /// <summary>Takes the hold off an actor that plays something else by now, which goes on.</summary>
     public void Yield(int index)
     {
+        starting.Remove(index);
+        lost.Remove(index);
         if (!held.Remove(index, out var hold))
             return;
         var character = At(index);
         if (character == null || (nint)character != hold.Address)
             return;
-        if (character->Timeline.BaseOverride == hold.Timeline)
+        if (character->Timeline.BaseOverride == hold.Rest)
             character->Timeline.BaseOverride = hold.Base;
         if (character->Mode == CharacterModes.AnimLock)
             character->SetMode(hold.Mode, hold.ModeParam);
@@ -204,7 +276,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
 
     /// <summary>
     /// Takes the hold off actors whose body went or changed, before the game plays the held timeline on a new body nobody checked. They are
-    /// forced again by whoever holds them.
+    /// forced or held again by whoever holds them. Then begins what waited for this frame (<see cref="Restart"/>).
     /// </summary>
     public void Tick()
     {
@@ -217,13 +289,18 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
             {
                 held.Remove(index);
                 WriteBack(character, hold);
+                if (index >= FirstGPose)
+                    lost[index] = hold;
             }
         }
+        Start();
     }
 
     /// <summary>Lets an actor go: its own mode and base timeline come back, and what it played before goes on.</summary>
     public void Release(int index)
     {
+        starting.Remove(index);
+        lost.Remove(index);
         if (!held.Remove(index, out var hold))
             return;
         var character = At(index);
@@ -239,6 +316,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     /// </summary>
     public void Forget(int index)
     {
+        starting.Remove(index);
+        lost.Remove(index);
         held.Remove(index);
         foreach (var (key, pace) in paces)
             if (key.Index == index)
@@ -300,6 +379,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     {
         foreach (var index in held.Keys.ToArray())
             Release(index);
+        starting.Clear();
+        lost.Clear();
         Time([], 1);
         StartOver();
         OwnSpeed();
@@ -435,13 +516,13 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
             if (!paces.TryGetValue((index, same.Key), out var pace))
                 paces[(index, same.Key)] = pace = written.Remove((index, same.Key), out var before) ? new ClipPace(before.Speeds) : new ClipPace();
             // One that has faded out doesn't tell whose the speed is. It is set along when it has Plappy's: it may show again, and would pass for
-            // someone else's at the one from before.
+            // someone else's at the one from before. The same for one of an emote that plays once as soon as it fades: that is the round before.
             var shown = new List<(float Time, float Speed)>();
             var ours = new List<nint>();
             foreach (var pointer in same)
             {
                 var control = (hkaDefaultAnimationControl*)pointer;
-                if (control->EaseStatus != hkaDefaultAnimationControl.EaseStatusEnum.EasedOut)
+                if (!Gone(control))
                     shown.Add((control->LocalTime, stopped ? 0 : control->PlaybackSpeed));
                 else if (!pace.Written.Has(control->PlaybackSpeed))
                     continue;
@@ -456,11 +537,14 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
             foreach (var pointer in same)
             {
                 var control = (hkaDefaultAnimationControl*)pointer;
-                if (Phase.Off(control->LocalTime, target, same.Key, loops))
+                if ((loops || !Gone(control)) && Phase.Off(control->LocalTime, target, same.Key, loops))
                     control->LocalTime = target;
             }
         }
         return playing.Count > 0;
+
+        bool Gone(hkaDefaultAnimationControl* control) => control->EaseStatus == hkaDefaultAnimationControl.EaseStatusEnum.EasedOut ||
+            !loops && control->EaseStatus == hkaDefaultAnimationControl.EaseStatusEnum.EasingOut;
     }
 
     /// <summary>
@@ -566,6 +650,10 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
         }
         return found;
     }
+
+    /// <summary>The same with its speed, for an emote that plays once (<see cref="OnceRound"/>).</summary>
+    public PlayingClip? Playing(int index, string file) =>
+        Clip(index, file) is var (control, time, length) ? new PlayingClip(time, ((hkaDefaultAnimationControl*)control)->PlaybackSpeed, length) : null;
 
     /// <summary>The controls that play a clip of <paramref name="file"/>, by its length; none while the actor isn't drawn or the file can't be read.</summary>
     private List<(nint Control, float Length)> Controls(Character* character, string file)

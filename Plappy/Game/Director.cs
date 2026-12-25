@@ -122,6 +122,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <summary>Seconds into the animation, by its own time: at half the speed, half as many pass.</summary>
     public double Elapsed => startedOn ? pace.Seconds(Now) : 0;
 
+    /// <summary>Whether it is an emote that plays once for everyone: the game takes it off before its clips' end.</summary>
+    public bool PlaysOnce => stage is { } on && on.People.All(person => book.Timeline(person.Key) is { Loops: false });
+
     /// <summary>Moves everyone to <paramref name="seconds"/> into the animation; for the picture job.</summary>
     public void SkipTo(double seconds)
     {
@@ -839,7 +842,11 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         var seconds = pace.Seconds(now);
         if (seconds < 0)
+        {
+            // The picture job goes back to before the start, right after an emote was to begin with the next frame.
+            player.Tick();
             return;
+        }
         if (!startedOn)
         {
             startedOn = true;
@@ -858,13 +865,19 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             Finish(string.Empty, over: true, follows: Watching);
             return;
         }
+        // The game blends out of an emote before its clip's end. Nobody else goes by this clock, so the next round begins right then.
+        if (repeats && session == null && on.RoundOver && Phase.Round(seconds, length).Round == round)
+        {
+            pace = pace.SkipTo(Phase.Next(seconds, length), now);
+            seconds = pace.Seconds(now);
+        }
         var (rounds, elapsed) = repeats ? Phase.Round(seconds, length) : (0, seconds);
         if (rounds != round)
         {
             round = rounds;
             Loops++;
             BeginOwn();
-            on.NextRound();
+            on.NextRound(now);
             player.StartOver();
         }
         var key = OwnKey(you);

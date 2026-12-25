@@ -176,7 +176,8 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         {
             // It runs through the settling time and is at the wanted part when the picture is taken.
             var length = director.People.Where(person => person.Files != null).Select(person => player.Facts(person.Files!.Main).Max(clip => clip.Duration)).DefaultIfEmpty(0).Max();
-            director.SkipTo(length * Math.Clamp(config.PictureAt, 0, 1) - config.PictureWait);
+            var part = length * Math.Clamp(config.PictureAt, 0, 1);
+            director.SkipTo((director.PlaysOnce ? Math.Min(part, Math.Max(0, length - OnceRound.Blend)) : part) - config.PictureWait);
             shootAt = now + (long)(Math.Clamp(config.PictureWait, .2f, 5) * 1000);
             return;
         }

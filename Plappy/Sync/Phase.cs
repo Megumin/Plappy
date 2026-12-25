@@ -35,6 +35,15 @@ internal static class Phase
         return (round, elapsed - round * length);
     }
 
+    /// <summary>Where the round after the one at <paramref name="elapsed"/> seconds begins, for <see cref="Round"/> to be in it.</summary>
+    public static double Next(double elapsed, double length)
+    {
+        var round = Round(elapsed, length).Round;
+        var next = (round + 1) * length;
+        // Divided again it may come out a hair below.
+        return Round(next, length).Round > round ? next : next + 1e-6;
+    }
+
     /// <summary>How far <paramref name="actual"/> is behind <paramref name="target"/>, the short way round a loop.</summary>
     public static float Error(float actual, float target, float duration, bool loops)
     {

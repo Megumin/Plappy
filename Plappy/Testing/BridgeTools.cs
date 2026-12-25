@@ -66,7 +66,7 @@ internal sealed unsafe class BridgeTools : IDisposable
     private const string Tools = """
         [
           { "name": "plappy_state",
-            "description": "Plappy's state: version, GPose, your and the target's object index, what plays (active, started, title, status, speedOn: timeline while the animation's speed goes on the game's timelines, clips where that function wasn't found or the game hasn't called it yet, as in the first moment after loading; people with timeline, the speed the game has their timelines at, and props, the clips on their weapons and on what an emote gives them: weapon slot, length, time and speed), the partners Plappy added with their stage, problem and note, every character at 200-239 (body, drawn, Penumbra parent, collection and individual assignment, draw offset, position, rotation; parent -2147483648 means Penumbra couldn't say), the partner presets (own, Instant Edit's, and the Penumbra assignments Plappy still has to take back: name, home world, previous collection) and the recent MCDF files.",
+            "description": "Plappy's state: version, GPose, your and the target's object index, what plays (active, started, title, status, speedOn: timeline while the animation's speed goes on the game's timelines, clips where that function wasn't found or the game hasn't called it yet, as in the first moment after loading; people with timeline, the speed the game has their timelines at, and props, the clips on their weapons and on what an emote gives them: weapon slot, length, time and speed, and body, null while they aren't there: timelineId, baseOverride, mode, and clips, every control of the animation's own clip with time, speed, length and ease), the partners Plappy added with their stage, problem and note, every character at 200-239 (body, drawn, Penumbra parent, collection and individual assignment, draw offset, position, rotation; parent -2147483648 means Penumbra couldn't say), the partner presets (own, Instant Edit's, and the Penumbra assignments Plappy still has to take back: name, home world, previous collection) and the recent MCDF files.",
             "inputSchema": { "type": "object", "properties": {} } },
           { "name": "plappy_ui",
             "description": "Plappy's own widgets and views with made-up data, safe for screenshots, in two windows of which one is open at a time. show opens the one of the scene in front. The panel of what plays, a small window as high as its content and without a title bar: folded, move, slappy (you and one other, a DPS runs), slappy-old (a Slappy that is too old), slappy-off (DPS switched off), slappy-three (three people), open (both sections), problem (everything refused), playlist (three entries, the first one's timer runs), playlist-loop (its timer is out, and it waits for the loop), playlist-folded (closed, with a line for what is next) and starting (between two of the playlist's). The preview window: widgets (role sliders, big buttons, a card, hearts and glows), dock (below a stand-in for the library, which has the row that queues an animation), dock-playlist (nothing plays, a playlist waits to be started), dock-entries (with the popup of its entries), saved-playlists (with the popup of the saved ones) and transition (from the library to the panel). A popup opens some frames after show and closes with a click elsewhere. hide closes both. burst lets hearts fly once in widgets. transition plays the change from the start, or holds it at a moment, in the scene transition. Every action returns open, scene, seats (the role each row sits on, from 0), speed, moved (what the pad, the lever and the dial added up to: right, away and up in seconds of a full push, radians clockwise), transition (seconds into it), position and size (screen pixels of the window that is open, when it was last drawn, so ask with state after show).",
@@ -186,7 +186,7 @@ internal sealed unsafe class BridgeTools : IDisposable
         inGPose = client.IsGPosing,
         you = director.YourIndex(),
         target = director.Target(),
-        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index, timeline = player.TimelineRate(person.Index),
+        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index, timeline = player.TimelineRate(person.Index), body = Body(person),
                 props = player.PropClips(person.Index).Select(prop => new { slot = prop.Slot, length = prop.Clip.Length, time = prop.Clip.Time, speed = prop.Clip.Speed }) }),
             speedOn = player.Timed ? "timeline" : "clips", speed = director.Speed, slowest = director.SlowestNow, speedProblem = director.SpeedProblem, speedNote = director.SpeedNote, pacedElsewhere = director.PacedElsewhere, elapsed = director.Elapsed,
             loops = director.Loops },
@@ -195,6 +195,14 @@ internal sealed unsafe class BridgeTools : IDisposable
         scene = Enumerable.Range(200, 40).Select(Actor).OfType<object>(),
         presets = new { own = presets.Own, instantEdit = presets.Others, owned = presets.Store.Owned, problem = presets.Store.Problem },
         recentMcdf = config.RecentMcdf,
+    };
+
+    private object? Body(Participant person) => player.Body(person.Index, person.Files?.Main) is not { } body ? null : new
+    {
+        timelineId = body.Timeline,
+        baseOverride = body.Base,
+        mode = body.Mode,
+        clips = body.Clips.Select(clip => new { time = clip.Time, speed = clip.Speed, length = clip.Length, ease = clip.Ease }),
     };
 
     private static object Partner(CastActor actor) => new

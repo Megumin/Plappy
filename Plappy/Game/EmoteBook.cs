@@ -22,8 +22,12 @@ internal sealed class EmoteBook
         var names = new Dictionary<string, string>(StringComparer.Ordinal);
         // By key, since the row an emote plays needn't be the first with its key.
         var emotes = new Dictionary<string, ushort>(StringComparer.Ordinal);
+        var played = new Dictionary<string, uint>(StringComparer.Ordinal);
         foreach (var emote in data.GetExcelSheet<Emote>())
         {
+            foreach (var timeline in emote.ActionTimeline)
+                if (timeline.RowId > 0 && timeline.ValueNullable is { } its)
+                    played.TryAdd(its.Key.ExtractText(), timeline.RowId);
             // Most poses are emotes without a name.
             if (emote.ActionTimeline[0].ValueNullable?.Key.ExtractText() is { } pose && AnimPaths.PoseOf(pose).Number > 0)
                 poses.TryAdd(AnimPaths.BaseKey(pose), (ushort)emote.RowId);
@@ -44,7 +48,13 @@ internal sealed class EmoteBook
             {
                 keys[(ushort)row.RowId] = key;
                 // Pause is the sheet's loop bit, which only Moogle Dance's loop lacks; IsLoop is set on nearly every row, one-shots included.
-                timelines.TryAdd(key, new TimelineInfo((ushort)row.RowId, key, row.Pause || key.EndsWith("_loop", StringComparison.Ordinal), emotes.GetValueOrDefault(key)));
+                var info = new TimelineInfo((ushort)row.RowId, key, row.Pause || key.EndsWith("_loop", StringComparison.Ordinal), emotes.GetValueOrDefault(key));
+                // The row the emote plays goes before the first one. The game counts the users of a motion file by the timeline's row, but a body has
+                // the file only once: when the last timeline of one row ends, it is gone for the other's too. What plays then goes on to its end, but
+                // the next one to start has no motion and is over at once, and so are all after it until the next redraw. The game's own emote and
+                // Plappy's do meet on a body: GPose repeats your last one.
+                if (!timelines.TryAdd(key, info) && played.GetValueOrDefault(key) == row.RowId)
+                    timelines[key] = info;
             }
         AnimPaths.EmoteNames = names;
         try
