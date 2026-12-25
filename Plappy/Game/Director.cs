@@ -87,6 +87,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private readonly List<DpsLink> dps = [];
     private bool dpsGuessed;
     private (Guid Collection, string Tag)? carrierMod;
+    private readonly OwedRedraws redraws = new(penumbra, objects);
+    private readonly SpeedCarry carry = new();
 
     /// <summary>What plays, or is about to.</summary>
     public string? Title { get; private set; }
@@ -161,6 +163,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     /// <summary>Whether another plugin sets the speed of a clip in it right now: Slappy's DPS speed, or its climax.</summary>
     public bool PacedElsewhere => startedOn && stage is { } on && on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Paced(person.Index));
+
+    /// <summary>Whom Slappy was last told the animation's speed for, by object index.</summary>
+    public int[] Named { get; private set; } = [];
 
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
@@ -283,8 +288,13 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         leaving.AddRange((casting?.Added ?? []).Where(OnTheWay).Except(leaving));
         if (cast.Refuses([.. Seats(picks, you, target, leaving).Select(seat => seat.Spawn).OfType<CastSource>()], leaving, you, target) is { } refusal)
             return refusal;
-        Finish(string.Empty);
-        leaving.ForEach(cast.Remove);
+        Finish(string.Empty, owe: true, follows: true);
+        foreach (var partner in leaving)
+        {
+            // Whoever comes next may get their place, and their address with it.
+            redraws.Settled(partner.Index);
+            cast.Remove(partner);
+        }
         var seats = Seats(picks, you, target);
         var added = new List<CastActor>();
         var partners = new CastActor?[picks.Count];
@@ -304,6 +314,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             added.Add(partner);
         }
         casting = new Casting(animation, picks, plan, [.. picks.Select((pick, i) => pick is CastPick.You ? "You" : partners[i]?.Label ?? NameOf((CastPick.Actor)pick))], partners, added);
+        // Its files go on within a few frames, unless someone is still to be added: that can take long.
+        redraws.Pay(partners.Any(partner => partner is { Stage: not CastStage.Ready }) ? null : [.. picks.Select((pick, i) => pick is CastPick.Actor actor ? actor.Index : partners[i]?.Index ?? you)]);
         Start(Kind.GPose, animation.Name);
         PlayingId = animation.Id;
         return null;
@@ -398,7 +410,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (how == Kind.Shared && races.IndexOf(null) is >= 0 and var missing)
             return new Refusal($"{partners[order[missing]]!.Name} isn't near you, or can't take part (adult player characters only).", Cause.Passing);
 
-        var making = new Stage(book, penumbra, cast, player, objects, log);
+        var making = new Stage(book, penumbra, redraws, cast, player, objects, log);
         var packets = new List<PacketRole>();
         for (var i = 0; i < order.Count; i++)
         {
@@ -414,6 +426,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 Key = files.Key,
                 Place = Placement.Of(part).From(mine),
                 Lead = part.Lead - animation.Roles[role].Lead,
+                Role = order[i],
                 You = i == 0,
                 Index = i == 0 ? you : peer?.Index ?? -1,
                 Files = files,
@@ -429,8 +442,10 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             packets.Add(new PacketRole(person.Uid, part.Name, files.Key, hash, new FileInfo(files.Main).Length, string.Empty, person.Place, person.Lead));
         }
 
-        Finish(string.Empty);
+        // Shared, the files only go on once everyone has said yes, which may take long, or never come.
+        Finish(string.Empty, owe: how == Kind.Solo, follows: true);
         stage = making;
+        redraws.Pay([you]);
         Start(how, animation.Name);
         PlayingId = animation.Id;
         Enter(animation, role);
@@ -523,7 +538,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (order.Where(i => on.Partners[i] == null).GroupBy(i => Root(indexes[i])).Select(same => same.ToList()).FirstOrDefault(same => same.Count > 1) is [var one, var other, ..])
             return new Refusal($"{on.Names[one]} and {on.Names[other]} are one character to Penumbra, so only one of them can take a role. Add a copy as a partner instead.", Cause.Flaw);
         var spots = GroupSpots.Of(on.Animation, library.Note(on.Animation.Id)?.Places);
-        var making = new Stage(book, penumbra, cast, player, objects, log);
+        var making = new Stage(book, penumbra, redraws, cast, player, objects, log);
         for (var i = 0; i < order.Count; i++)
         {
             var role = order[i];
@@ -537,6 +552,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 Key = files.Key,
                 Place = spots[role].From(spots[anchor]),
                 Lead = part.Lead - first.Lead,
+                Role = role,
                 You = on.Picks[role] is CastPick.You,
                 Cast = on.Partners[role],
                 Index = indexes[role],
@@ -599,6 +615,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private void Start(Kind how, string title)
     {
         Run++;
+        carry.Begin(Now);
         kind = how;
         Title = title;
         PlayingId = null;
@@ -663,6 +680,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             Say(news, true);
             Notice?.Invoke(news, true);
         }
+        // What was to follow the last one couldn't even begin.
+        if (!Active)
+            redraws.Pay();
         player.Resume();
         try
         {
@@ -822,7 +842,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         // Played once, it ends with its clips: one slowed down by Slappy, or held at its climax, takes longer than its length.
         if (!repeats && length > 0 && seconds >= length && !on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Unfinished(person.Index)))
         {
-            Finish(string.Empty, over: true);
+            Finish(string.Empty, over: true, follows: Watching);
             return;
         }
         var (rounds, elapsed) = repeats ? Phase.Round(seconds, length) : (0, seconds);
@@ -840,6 +860,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         WatchLoop(on);
         var placed = Position(on, now);
         StartDps(on);
+        if (carry.Asks(now) && carry.Next(DpsRuns(on), slappy.DpsSpeed(), now) is { } speed)
+            slappy.SetDpsSpeed(speed);
         // Held by an older Slappy, they would never go at the speed set there, nor through its climax. Letting go starts nothing over there, and a
         // clip it starts over later, for a new DPS, goes back to the shared clock.
         if (holdsPaced || letGo || !placed || dps.Count > 0 || now - startAt < HoldTime)
@@ -863,8 +885,21 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         else
             (copies, nextCopies) = ([], 0);
         holdsPaced = slappy.HoldPaced(indexes);
-        if (!holdsPaced && !letGo)
+        // Not whoever is held but goes at their own speed: in another emote, from its first tick on, or a copy in GPose, whose clip nobody here sets.
+        Named = holdsPaced && startedOn ? on.Kept(Named) : [];
+        // By the session, whose speed may have changed since the last tick: the clips get that one in this.
+        if (holdsPaced)
+            slappy.Pace(Named, (session?.Pace ?? pace).Rate);
+        else if (!letGo)
             slappy.Hold(indexes);
+    }
+
+    /// <summary>Whether a DPS runs between two people of the animation.</summary>
+    private bool DpsRuns(Stage on)
+    {
+        return kind == Kind.GPose ? slappy.PosedPairs().Exists(dps => Here(dps.Giver) && Here(dps.Receiver)) : slappy.LivePairs().Exists(dps => Here(dps.Giver) && Here(dps.Receiver));
+
+        bool Here(int index) => on.People.Any(person => person.Index == index);
     }
 
     /// <summary>
@@ -891,6 +926,16 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
 
         bool Drawn(Participant person) => person.Index >= 0 && ActorPlayer.Skeleton(player.At(person.Index)) != null;
+    }
+
+    /// <summary>
+    /// The user starts or ends a DPS themselves, by object index: the animation doesn't start that one any more, nor in GPose another for who
+    /// gives, which would end theirs.
+    /// </summary>
+    public void LeaveDps(int giver, int receiver, int spot)
+    {
+        if (stage is { } on)
+            dps.RemoveAll(link => on.People[link.Giver].Index == giver && (kind == Kind.GPose || on.People[link.Receiver].Index == receiver && link.Spot == spot));
     }
 
     /// <summary>Whether your body plays the role's clip, or the one leading into it.</summary>
@@ -1159,7 +1204,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             else
             {
                 var over = AsGoodAsOver(now);
-                Finish(session.Next(uid, over, now) is { } title ? $"Switching to {PlayQueue.Named(title)}." : string.Empty, over: over);
+                var next = session.Next(uid, over, now);
+                Finish(next != null ? $"Switching to {PlayQueue.Named(next)}." : string.Empty, over: over, follows: next != null || over && Watching);
             }
             return;
         }
@@ -1178,12 +1224,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return;
         }
         // A new invitation while something plays: the user said yes to it at Slappy's prompt, so it takes over.
-        Finish(string.Empty);
-        var making = new Stage(book, penumbra, cast, player, objects, log);
-        foreach (var role in host.Roles)
+        Finish(string.Empty, follows: true);
+        var making = new Stage(book, penumbra, redraws, cast, player, objects, log);
+        foreach (var (role, i) in host.Roles.Select((role, i) => (role, i)))
             making.Add(new Participant
             {
-                Uid = role.Uid, Name = role.Uid == self ? "You" : NameOf(role.Uid), Key = role.Key, Place = role.Place, Lead = role.Lead, You = role.Uid == self,
+                Uid = role.Uid, Name = role.Uid == self ? "You" : NameOf(role.Uid), Key = role.Key, Place = role.Place, Lead = role.Lead, Role = i, You = role.Uid == self,
                 Index = role.Uid == self ? 0 : -1,
             });
         stage = making;
@@ -1249,16 +1295,26 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public void Stop()
     {
         Stops++;
+        // Also between two, with nothing left to end.
+        carry.Forget();
         Finish(string.Empty);
     }
 
     /// <param name="over">Whether it came to its own end.</param>
     /// <param name="cause">For a problem.</param>
-    private void Finish(string status, bool problem = false, string? tell = null, bool over = false, Cause cause = Cause.User)
+    /// <param name="owe">Whether another begins at once: the caller then sees to the <see cref="redraws"/> of those who aren't in it.</param>
+    /// <param name="follows">Whether it ends for another, or another is to come right after it.</param>
+    private void Finish(string status, bool problem = false, string? tell = null, bool over = false, Cause cause = Cause.User, bool owe = false, bool follows = false)
     {
         if (stage == null && casting == null)
+        {
+            if (!owe)
+                redraws.Pay();
             return;
+        }
         (LastEnding, Endings) = ((Run, problem ? Ended.Problem : over ? Ended.Over : Ended.Stopped, cause, status), Endings + 1);
+        // Before its DPS end, and Slappy's speed with them.
+        carry.End(slappy.CanDrive ? slappy.DpsSpeed() : 1, follows, Now);
         NoLoop();
         var ending = stage;
         // Partners who stand already stay; one still on the way was wanted for this only.
@@ -1289,10 +1345,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (ending != null)
         {
             PutBack(ending);
-            ending.End();
+            ending.End(owe);
         }
-        player.ReleaseAll();
+        if (!owe)
+            redraws.Pay();
+        // Slappy first: with the animation's speed still told, it could put that back over their own.
         slappy.LetGo();
+        Named = [];
+        player.ReleaseAll();
         if (leaves)
             relayUntil = Now + FailureShown;
         else

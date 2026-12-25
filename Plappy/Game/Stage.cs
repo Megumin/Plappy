@@ -32,6 +32,9 @@ internal sealed class Participant
 
     public float Lead { get; init; }
 
+    /// <summary>Which of the animation's roles they take; for someone who joined, in the order the host tells them.</summary>
+    public int Role { get; init; }
+
     /// <summary>Whether this is you, rather than someone this screen only shows.</summary>
     public bool You { get; init; }
 
@@ -141,7 +144,7 @@ internal sealed class Participant
 /// on each. It takes everything back at the end. Every client runs its own, so each screen is right whatever the network does.
 /// Framework thread only.
 /// </summary>
-internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast cast, ActorPlayer player, IObjectTable objects, IPluginLog log)
+internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRedraws redraws, Cast cast, ActorPlayer player, IObjectTable objects, IPluginLog log)
 {
     // A redraw takes the body away within this; a body still there after it wasn't redrawn.
     private const long RedrawTime = 700, DrawLimit = 15_000;
@@ -216,6 +219,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                     (person.State, person.Problem) = (Readiness.Failed, $"Penumbra couldn't put the animation on {person.Name}.");
                     continue;
                 }
+                // With the files right where they were, they still have those of the animation before loaded.
+                changed |= redraws.Owes(person.Index);
                 person.State = Readiness.Drawing;
                 person.DrawnAt = now;
                 person.Changed = changed;
@@ -224,7 +229,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                 {
                     person.Address = objects.GetObjectAddress(person.Index);
                     player.Release(person.Index);
-                    penumbra.Redraw(person.Index);
+                    Redraw(person);
                 }
                 continue;
             }
@@ -247,23 +252,34 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
     }
 
     /// <summary>
-    /// In GPose a body may be from before Penumbra was reloaded, without the skeleton its mods give it. Such a one is drawn again once, before
-    /// anyone has files on that it could load meanwhile. Whether that is still going on: until it is back.
+    /// In GPose a body may be from before Penumbra was reloaded, without the skeleton its mods give it. Or it still has the files of the animation
+    /// before loaded, and a collection of its own would be made with them. Such a one is drawn again once, before anyone has files on that it
+    /// could load meanwhile. Whether that is still going on: until it is back.
     /// </summary>
     private bool Refresh(long now)
     {
         var waits = false;
+        var early = people.TrueForAll(person => person.State == Readiness.NoFile);
+        var parting = early && people.Exists(person => redraws.Owes(person.Index)) ? Parting() : [];
         foreach (var person in people)
         {
             if (person.Index < ActorPlayer.FirstGPose || person.Files == null || person.State != Readiness.NoFile)
                 continue;
             if (person.Fresh == 0)
             {
-                if (!Drawn(person) || people.Any(other => other.State != Readiness.NoFile) || Problem(person) != ActorPlayer.NoBones)
+                if (!early)
+                    continue;
+                var owes = redraws.Owes(person.Index);
+                if (!Drawn(person))
+                {
+                    waits |= owes;
+                    continue;
+                }
+                if (!(owes && parting.Contains(person)) && Problem(person) != ActorPlayer.NoBones)
                     continue;
                 Remember(person);
                 person.Fresh = now;
-                penumbra.Redraw(person.Index);
+                Redraw(person);
             }
             else
             {
@@ -302,6 +318,12 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
 
     private bool Drawn(Participant person) => ActorPlayer.Body(player.At(person.Index)) != null && ActorPlayer.Skeleton(player.At(person.Index)) != null;
 
+    private void Redraw(Participant person)
+    {
+        penumbra.Redraw(person.Index);
+        redraws.Settled(person.Index);
+    }
+
     /// <summary>
     /// Notes what a GPose actor plays, before the first redraw: that leaves a copy in the plain idle. What is still due from the animation before
     /// this one counts. Only a loop is kept: an emote that plays once would play again.
@@ -319,6 +341,10 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
 
     /// <summary>Whether someone's body plays their clip, or the one leading into it: as itself, or on the ground sit.</summary>
     public bool Shows(Participant person) => player.Playing(person.Index) is var id && (book.Plays(id, person.Key) || person.Ground != null && book.Plays(id, GroundSit.Key));
+
+    /// <summary>Whose clip goes at the animation's speed by <see cref="Play"/>; <paramref name="last"/> itself while they are the same.</summary>
+    public int[] Kept(int[] last) => HeldActor.Kept(people.Where(person => person.Index >= 0).Select(person => new HeldActor(person.Index, person.State == Readiness.Ready, person.Detour != null,
+        Shows(person) && person.Files is { } files && player.Has(person.Index, files.Main))), last);
 
     /// <summary>
     /// Looks who has gone on to something else on purpose, before anything is done about it. The game resets an animation to the standing idle or
@@ -555,13 +581,31 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
         return alone || missing.Any(file => file != person.Ground) || book.Plays(player.Playing(person.Index), GroundSit.Key);
     }
 
+    /// <summary>Whom <see cref="Put"/> will have to give a collection of their own, before anyone has files on: it goes through them in this order.</summary>
+    private HashSet<Participant> Parting()
+    {
+        var parting = new HashSet<Participant>();
+        var on = new Dictionary<Participant, Guid?>();
+        foreach (var person in people)
+        {
+            if (person.Index < 0 || person.Files is not { } files || Wanted(person, files) is not { } wanted || From(person) is not { } shared)
+                continue;
+            var parts = shared == Guid.Empty || Clash(person, shared, wanted, on);
+            if (parts)
+                parting.Add(person);
+            on[person] = parts ? null : shared;
+        }
+        return parting;
+    }
+
     /// <summary>
     /// Whether someone else on a collection needs another file where the person needs one of <paramref name="wanted"/>. Then the later one gets a
     /// collection of their own (<see cref="Alone"/>). That goes for someone whose files were there already, too. A partner of the cast's gets it
     /// also before the other has any files on: one made for the other would come to both, since Penumbra may take the partner for them.
+    /// <paramref name="on"/>: the collection some of the others will have by then, null for one of their own.
     /// </summary>
-    private bool Clash(Participant person, Guid shared, Dictionary<string, string> wanted) => people.Any(other => other != person &&
-        (other.Collection ?? (person.Cast != null || other.State != Readiness.NoFile ? From(other) : null)) == shared &&
+    private bool Clash(Participant person, Guid shared, Dictionary<string, string> wanted, Dictionary<Participant, Guid?>? on = null) => people.Any(other => other != person &&
+        (on != null && on.TryGetValue(other, out var there) ? there : other.Collection ?? (person.Cast != null || other.State != Readiness.NoFile ? From(other) : null)) == shared &&
         // Their body is away while they are drawn again, but their files stay on.
         other.Files is { } files && (Wanted(other, files) ?? other.Wants) is { } theirs &&
         theirs.Any(pair => wanted.TryGetValue(pair.Key, out var mine) && !PenumbraLink.SameFile(mine, pair.Value)));
@@ -602,7 +646,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
     private string Tag(Participant person) => $"role {people.IndexOf(person)}";
 
     /// <summary>Everything back as it was: the timelines let go, the files off, and everyone who had some drawn again.</summary>
-    public void End()
+    /// <param name="owe">Whether another begins at once, which may draw them again itself (<see cref="OwedRedraws"/>).</param>
+    public void End(bool owe)
     {
         // Those last whose place someone else has by now: that may be another of these, whose hold isn't to be forgotten.
         foreach (var person in people.OrderBy(Replaced))
@@ -623,11 +668,26 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                     penumbra.Take(collection, Tag(person));
             }
             if (!replaced && person.Changed && person.Address != 0 && objects.GetObjectAddress(person.Last) == person.Address)
-                penumbra.Redraw(person.Last);
-            if (!replaced && person.Was is { } was)
-                player.ResumeLater(person.Last, was.Timeline, was.Size, id => book.KeyOf(id) is { } key && book.Timeline(key) is { Loops: true }, person.Files is { } files ? player.Length(files.Main) : 0);
+            {
+                // Whoever loses a collection of their own gets another look with it, not only other files.
+                if (owe && !person.OwnCollection)
+                    redraws.Owe(person.Last, person.Address, () => Resume(person));
+                else
+                {
+                    penumbra.Redraw(person.Last);
+                    redraws.Settled(person.Last);
+                }
+            }
+            if (!replaced)
+                Resume(person);
         }
         people.Clear();
+
+        void Resume(Participant person)
+        {
+            if (person.Was is { } was)
+                player.ResumeLater(person.Last, was.Timeline, was.Size, id => book.KeyOf(id) is { } key && book.Timeline(key) is { Loops: true }, person.Files is { } files ? player.Length(files.Main) : 0);
+        }
 
         // The address doesn't tell: the game gives it again with the place.
         bool Replaced(Participant person) => person.Entity is { } entity && objects[person.Last]?.EntityId != entity;

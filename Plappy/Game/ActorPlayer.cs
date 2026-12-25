@@ -12,7 +12,7 @@ namespace Plappy.Game;
 /// when it is let go. A clip that moves bones the actor hasn't crashes the game later, so <see cref="Problem"/> comes before every play and a
 /// redraw takes the hold off until the new body is checked. Every call looks the actor up again. Framework thread only.
 /// </summary>
-internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
+internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy, IPluginLog log)
 {
     private const ushort Idle = 3;
     private const float DurationTolerance = 1e-3f;
@@ -388,6 +388,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     public bool Keep(int index, string file, double elapsed, float rate, float lead, bool loops, int clock)
     {
         var playing = Controls(At(index), file);
+        var theirs = playing.Count > 0 && slappy.Paced(index);
         foreach (var same in playing.GroupBy(one => one.Length, one => one.Control))
         {
             if (!paces.TryGetValue((index, same.Key), out var pace))
@@ -405,7 +406,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
                     continue;
                 ours.Add(pointer);
             }
-            var next = pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock), rate);
+            var next = pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock), rate, theirs);
             if (pace.Speed is { } speed)
                 foreach (var pointer in ours)
                     ((hkaDefaultAnimationControl*)pointer)->PlaybackSpeed = speed;
@@ -420,6 +421,9 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         }
         return playing.Count > 0;
     }
+
+    /// <summary>Whether a clip of <paramref name="file"/> is on the actor, for <see cref="Keep"/> to have it go at the animation's speed.</summary>
+    public bool Has(int index, string file) => Controls(At(index), file).Count > 0;
 
     /// <summary>
     /// The longest clip of <paramref name="file"/> that shows on the actor: its control, only to tell it from another, where it is and how long it

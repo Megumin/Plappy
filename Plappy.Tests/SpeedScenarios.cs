@@ -311,6 +311,135 @@ internal static class SpeedScenarios
         Check(!speeds.Has(.3f) && new[] { .4f, .5f, .6f, .7f, .8f }.All(speeds.Has), "the last few are known");
     }
 
+    /// <summary>
+    /// The same loop with a Slappy that is told the animation's speed: it writes that times its own, puts it back as it lets go, and says while
+    /// it has the clip, as of its last frame. Its part comes after Plappy's, and goes by what it was told in that frame.
+    /// </summary>
+    private sealed class ToldClip
+    {
+        public readonly ClipPace Pace = new();
+        public float Time, Speed = 1;
+        public bool Paced { get; private set; }
+        // Drawn again: at its very beginning and without a speed for a frame.
+        private bool anew;
+
+        public void Redraw() => (Time, Speed, anew) = (0, 0, true);
+
+        /// <summary>One frame; whether Plappy left it alone. A <paramref name="factor"/> of null: Slappy has no part in it, at 100 %. 0: it holds the clip and moves it.</summary>
+        public bool Frame(double elapsed, float rate, float? factor = null, ClipPace? clock = null, float lead = 0)
+        {
+            Time = (Time + Speed / 60) % 4;
+            var target = Pace.Next([(Time, Speed)], elapsed, lead, 4, true, clock, rate, Paced);
+            var left = target == null && Pace.Speed == null;
+            Time = target ?? Time;
+            Speed = Pace.Speed ?? Speed;
+            if (anew)
+                (Speed, anew) = (1, false);
+            if (factor is { } theirs)
+                (Speed, Paced) = (rate * theirs, true);
+            else if (Paced)
+                (Speed, Paced) = (rate, false);
+            if (factor == 0)
+                Time = (Time + .5f / 60) % 4;
+            return left;
+        }
+    }
+
+    /// <summary>Two of them, half a second apart, at the speeds of each step; at the end both are Plappy's, at the speed they should have and in step.</summary>
+    private static void PlayTold(string name, params (int Until, float Rate, Func<int, float?> Factor)[] steps) => PlayTold(name, 0, steps);
+
+    private static void PlayTold(string name, int redraw, params (int Until, float Rate, Func<int, float?> Factor)[] steps)
+    {
+        ToldClip[] clips = [new(), new() { Time = .5f }];
+        var (pace, frame) = (Pace.From(0), 0);
+        foreach (var (until, rate, factor) in steps)
+            while (frame < until)
+            {
+                var asked = factor(frame);
+                One(rate, asked);
+                for (var i = 0; i < 2; i++)
+                    if (clips[i].Paced)
+                        Near(rate * asked!.Value, clips[i].Speed, 1e-5f, $"{name}: Slappy's on top of {rate} at frame {frame}");
+            }
+        var last = steps[^1].Rate;
+        for (var i = 0; i < 3; i++)
+            One(last, null);
+        for (var i = 0; i < 120; i++)
+        {
+            One(last, null);
+            Check(clips.All(clip => clip.Speed == last && !clip.Pace.Paced), $"{name}: Plappy's again, at {last}, got {clips[0].Speed} and {clips[1].Speed}");
+            Near(.5f, Phase.Error(clips[0].Time, clips[1].Time, 4, true), .03f, $"{name}: in step");
+        }
+
+        void One(float rate, float? factor)
+        {
+            var now = ++frame * 1000L / 60;
+            if (rate != pace.Rate)
+                pace = pace.Turn(rate, now);
+            if (frame == redraw)
+            {
+                clips[1].Redraw();
+                clips[1].Pace.Join(clips[0].Pace);
+            }
+            for (var i = 0; i < 2; i++)
+            {
+                var (had, other) = (clips[i].Paced, clips[1 - i].Pace);
+                var left = clips[i].Frame(pace.Seconds(now), rate, factor, other.Paced || other.Joins ? null : other, i * .5f);
+                // But for joining in after a redraw.
+                if (had && (redraw == 0 || frame < redraw || frame > redraw + 1))
+                    Check(left && clips[i].Pace.Paced, $"{name}: left alone while it is Slappy's, at frame {frame}");
+            }
+        }
+    }
+
+    private static Func<int, float?> None => _ => null;
+
+    private static Func<int, float?> By(float factor) => _ => factor;
+
+    public static void Told()
+    {
+        PlayTold("0.5 at 100, 200 and 100 %", (60, .5f, None), (180, .5f, By(2)), (240, .5f, None));
+        PlayTold("0.5 to 0.8 at 200 %", (60, .5f, None), (120, .5f, By(2)), (180, .8f, By(2)), (240, .8f, None));
+        PlayTold("0.5 to 0.8 in the frame it lets go", (60, .5f, None), (120, .5f, By(2)), (121, .5f, None), (240, .8f, None));
+        PlayTold("0.5 to 0.8 a frame before", (60, .5f, None), (120, .5f, By(2)), (121, .8f, By(2)), (240, .8f, None));
+        PlayTold("2 at 50 %", (60, 2, None), (180, 2, By(.5f)), (240, 2, None));
+        PlayTold("at 200 % from the first frame", (60, 1, By(2)), (120, .5f, By(2)), (180, .5f, None));
+        PlayTold("1 all along", (60, 1, None), (180, 1, By(3)), (240, 1, None));
+        // Dragged while Slappy has it, and let go at any point of that.
+        foreach (var end in new[] { 130, 157, 200 })
+            PlayTold($"a slider dragged, let go at frame {end}",
+                [(60, .5f, None), (120, .5f, By(2)), .. Enumerable.Range(121, 80).Select(frame => (frame, MathF.Round(.5f + (frame - 120) / 100f, 2), frame <= end ? By(2) : None)), (260, 1.3f, None)]);
+
+        // Without its word, a speed that happens to be Plappy's passes for Plappy's; with it, not.
+        var pace = new ClipPace();
+        pace.Next([(1, 1)], 1, 0, 4, true, null, .5f);
+        Check(pace.Next([(1.5f, 1)], 1.5, 0, 4, true, null, .5f, true) == null && pace is { Paced: true, Speed: null }, "0.5 at 200 % comes to 1, and is Slappy's");
+        Check(pace.Next([(2, 1.5f)], 2, 0, 4, true, null, .5f) == null && pace.Paced, "when it says no, another speed is still someone else's");
+        Check(pace.Next([(2, .5f)], 2, 0, 4, true, null, .5f) != null && pace is { Paced: false, Speed: .5f }, "until it is Plappy's");
+        var hidden = new ClipPace();
+        hidden.Next([(1, 1)], 1, 0, 4, true, null, .5f);
+        Check(hidden.Next([], 1.1, 0, 4, true, null, .5f, true) != null && hidden.Speed == null, "out of sight it gets no speed either");
+    }
+
+    public static void ToldRedrawn()
+    {
+        foreach (var rate in new[] { .5f, 1f, 1.5f })
+        {
+            PlayTold($"drawn again with {rate} at 200 %", 120, (60, rate, None), (180, rate, By(2)), (240, rate, None));
+            PlayTold($"drawn again with {rate} at 200 %, then 0.8", 120, (60, rate, None), (180, rate, By(2)), (210, .8f, By(2)), (270, .8f, None));
+            PlayTold($"drawn again with {rate} at 100 %", 120, (180, rate, None));
+        }
+    }
+
+    /// <summary>Slappy's climax: faster and faster, held, and back, with the speed changed in each part of it.</summary>
+    public static void ToldClimax()
+    {
+        static float? Ramp(int frame) => frame <= 60 ? null : frame <= 180 ? 1 + .85f * (frame - 60) / 120 : frame <= 260 ? 0 : frame <= 320 ? .75f + .25f * (frame - 260) / 60 : null;
+        foreach (var change in new[] { 100, 180, 181, 220, 260, 290, 319, 320, 321 })
+            PlayTold($"a climax with 0.5 to 0.8 at frame {change}", (change, .5f, Ramp), (380, .8f, Ramp));
+        PlayTold("a climax at one speed", (380, 1.5f, Ramp));
+    }
+
     public static void Packets()
     {
         var plain = Packet() with { Can = Can.None };
@@ -343,6 +472,156 @@ internal static class SpeedScenarios
             (wishes.Replace(wish, "\"p\":[1e999,1]"), "a wish without end"), (wishes.Replace(wish, "\"p\":[1]"), "one without a number"), (wishes.Replace(wish, "\"p\":[1,1,1]"), "one with too much"),
         })
             Check(PairPacket.Read(bad) == null, $"refused: {name}");
+    }
+
+    public static void Named()
+    {
+        HeldActor[] people = [new(0, true, false, true), new(12, true, true, false), new(14, true, true, true), new(16, true, false, false), new(18, false, false, true), new(-1, true, false, true), new(20, true, false, true)];
+        var kept = HeldActor.Kept(people, []);
+        Same("0, 20", string.Join(", ", kept), "nobody in another emote, on the way back from one, in the lead-in, without their files yet, or not here");
+        Check(ReferenceEquals(kept, HeldActor.Kept(people, kept)), "the same list while they are the same");
+        Same("0", string.Join(", ", HeldActor.Kept(people[..^1], kept)), "another as soon as one is gone");
+        Same(0, HeldActor.Kept([], kept).Length, "nobody at all");
+    }
+
+    /// <summary>Slappy's DPS speed as its frames have it, after Plappy's tick in each: back to 1 when the first DPS begins and the last one ends.</summary>
+    private sealed class Carrying
+    {
+        private bool was;
+        public readonly SpeedCarry Carry = new();
+        public long Now = 1000;
+        public float Speed = 1;
+        public bool Running;
+        public int Sets;
+
+        public void Run(long time)
+        {
+            for (var end = Now + time; Now < end; Now += 16)
+            {
+                if (Carry.Asks(Now) && Carry.Next(Running, Speed, Now) is { } speed)
+                {
+                    Speed = speed;
+                    Sets++;
+                }
+                if (Running != was)
+                    (was, Speed) = (Running, 1);
+            }
+        }
+
+        /// <summary>One plays with a DPS, whose speed the user sets.</summary>
+        public static Carrying Play(float speed)
+        {
+            var on = new Carrying { Running = true };
+            on.Run(3000);
+            Same(0, on.Sets, "nothing to take along");
+            on.Speed = speed;
+            on.Run(3000);
+            return on;
+        }
+
+        public void End(bool follows)
+        {
+            Carry.End(Speed, follows, Now);
+            Running = false;
+        }
+
+        /// <summary>The next one begins, and its DPS after a while; null for none.</summary>
+        public void Begin(long? dps)
+        {
+            Carry.Begin(Now);
+            Run(dps ?? 3000);
+            Running = dps != null;
+            Run(5000);
+        }
+    }
+
+    public static void Carried()
+    {
+        var on = Carrying.Play(2);
+        on.End(true);
+        on.Begin(700);
+        Same((2f, 1), (on.Speed, on.Sets), "taken along, once, and Slappy leaves it");
+        on.End(true);
+        on.Begin(16);
+        Same((2f, 2), (on.Speed, on.Sets), "and on to the one after it, also right away");
+        on.Speed = 1;
+        on.Run(20_000);
+        Same((1f, 2), (on.Speed, on.Sets), "the user's 100 % after that stays");
+        on.End(true);
+        on.Begin(700);
+        Same((1f, 2), (on.Speed, on.Sets), "and is nothing to take along");
+
+        on = Carrying.Play(.5f);
+        on.End(true);
+        on.Run(2000);
+        on.Carry.Begin(on.Now);
+        on.End(true);
+        on.Begin(700);
+        Same((.5f, 1), (on.Speed, on.Sets), "past one that was replaced before it played");
+
+        on = Carrying.Play(2);
+        on.End(true);
+        on.Begin(null);
+        on.End(true);
+        on.Begin(700);
+        Same((2f, 1), (on.Speed, on.Sets), "or that had no DPS");
+
+        // Ended and begun again on the way, as when a partner's yes is lost for a moment.
+        on = Carrying.Play(2);
+        on.End(true);
+        on.Carry.Begin(on.Now);
+        for (var i = 0; i < 3; i++)
+        {
+            on.Running = true;
+            on.Run(300);
+            on.Running = false;
+            on.Run(300);
+        }
+        Same(0, on.Sets, "not before one has run for a moment");
+        on.Running = true;
+        on.Run(5000);
+        Same((2f, 1), (on.Speed, on.Sets), "then once");
+    }
+
+    public static void NotCarried()
+    {
+        var on = Carrying.Play(2);
+        on.End(false);
+        on.Begin(700);
+        Same((1f, 0), (on.Speed, on.Sets), "stopped, or with nothing after it");
+
+        on = Carrying.Play(2);
+        on.End(true);
+        on.Run(500);
+        on.Carry.Forget();
+        on.Begin(700);
+        Same((1f, 0), (on.Speed, on.Sets), "stopped between the two");
+
+        on = Carrying.Play(2);
+        on.End(true);
+        on.Run(40_000);
+        on.Begin(700);
+        Same((1f, 0), (on.Speed, on.Sets), "nothing followed: one the user starts much later is another matter");
+
+        // The partner's, or the user's own hand.
+        on = Carrying.Play(2);
+        on.End(true);
+        on.Carry.Begin(on.Now);
+        on.Run(700);
+        on.Running = true;
+        on.Run(200);
+        on.Speed = 1.5f;
+        on.Run(5000);
+        on.Speed = 1;
+        on.Run(5000);
+        Same((1f, 0), (on.Speed, on.Sets), "set by someone else first, it is theirs from then on");
+
+        // A DPS the user posed goes on over the switch, and its speed with it.
+        on = Carrying.Play(2);
+        on.Carry.End(on.Speed, true, on.Now);
+        on.Carry.Begin(on.Now);
+        on.Run(5000);
+        Same((2f, 0), (on.Speed, on.Sets), "nothing to set when it never went back");
     }
 
     public static void Between()

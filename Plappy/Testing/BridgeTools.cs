@@ -47,6 +47,8 @@ internal sealed unsafe class BridgeTools : IDisposable
 
     public required UiPreview Preview { private get; init; }
     public required PlayQueue Queue { private get; init; }
+    public required SlappyLink Slappy { private get; init; }
+    public required SlappyPanel Panel { private get; init; }
 
     public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, Configuration config, Director director, Cast cast, PresetBook presets, LibraryStore library,
         WireMaker wires, PictureJob job, ActorPlayer player, PenumbraLink penumbra, GlamourerLink glamourer, SizesLink sizes, IObjectTable objects, IClientState client)
@@ -98,6 +100,16 @@ internal sealed unsafe class BridgeTools : IDisposable
               "wait": { "type": "integer", "description": "add, set_wait: seconds, 0 to 86400." },
               "picks": { "type": "array", "items": { "type": "string" }, "description": "add in GPose: who takes each role, as for plappy_gpose play." },
               "role": { "type": "integer", "description": "add outside GPose: your role, counted from 0. Default 0." } } } },
+          { "name": "plappy_slappy",
+            "description": "Slappy & Grabby as Plappy reaches it. Every action returns problem (null when it was done), done (press: whether Slappy did anything), calls (which of Slappy's later calls were found), canPace, canDrive, rate (the animation's own speed, which Slappy is told), people (of the running animation: name, index, named: Slappy is told the rate for them, paced: Slappy sets their clip's speed or time by its own account, shows: Plappy leaves the clip to someone else), and panel, what the panel's Slappy section shows: available, dpsOn, problem, posed (GPose: anyone with anyone), people (index, name, you), running (giver, receiver, spot, mine, note: what else ending it does), speed and hearts (bits: 1 climax, 2 cum or squirt, 4 clean up, 8 push out). Outside GPose hearts is 0 in the first answer after 3 s without one: ask twice. Spots: 0 pussy, 1 butthole, 2 mouth, 3 left hand, 4 right hand, 5 breasts. speed sets Slappy's DPS speed: PUT IT BACK TO 1 at the end of a test. toggle starts a DPS between two people of the animation, or ends it when it runs. press presses a button of the heart: NEVER press 0 or 1 in a test on the user's profile, it counts in Slappy's saved statistics and is sent to pairs.",
+            "writes": { "action": ["speed", "toggle", "press"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "speed", "toggle", "press"], "description": "Default state." },
+              "speed": { "type": "number", "description": "speed: 0 to 4, 1 as 100 %." },
+              "giver": { "type": "integer", "description": "toggle, and press in GPose: an object index from people." },
+              "receiver": { "type": "integer", "description": "toggle, and press in GPose: an object index from people." },
+              "spot": { "type": "integer", "description": "toggle: 0 to 5." },
+              "button": { "type": "integer", "description": "press: 2 clean up (in GPose of both people) or 3 push out (in GPose of the receiver)." } } } },
           { "name": "plappy_presets",
             "description": "Partner presets. lists (default) returns Penumbra's collections, Glamourer's designs and Customize+'s profiles (id and name) to pick from. keep saves one of Plappy's own presets, whole: a link left out is none. It returns problem, or the saved preset. remove deletes one of Plappy's own and returns whether it was there. keep and remove also remove a partner made from that preset.",
             "writes": { "action": ["keep", "remove"] },
@@ -147,6 +159,7 @@ internal sealed unsafe class BridgeTools : IDisposable
                 "plappy_gpose" when Text(arguments, "action") == "play" => Play(arguments),
                 "plappy_gpose" => Answer(() => GPose(arguments)),
                 "plappy_playlist" => Answer(() => Playlist(arguments)),
+                "plappy_slappy" => Answer(() => SlappyState(arguments)),
                 "plappy_presets" => Answer(() => Presets(arguments)),
                 "plappy_pictures" => Answer(() => PictureTrial(arguments)),
                 _ => throw new ArgumentException($"Plappy has no test tool '{tool}'."),
@@ -423,6 +436,56 @@ internal sealed unsafe class BridgeTools : IDisposable
 
         int Wait() => Number(arguments, "wait") ?? throw new ArgumentException("wait is missing: seconds.");
         string Entry() => Queue.Items.FirstOrDefault(item => item.Mine && item.Id == Needed(arguments, "id"))?.Id ?? throw new ArgumentException("The playlist has no such entry of yours.");
+    }
+
+    // ---- Slappy ----
+
+    private object SlappyState(JsonObject arguments)
+    {
+        string? problem = null;
+        bool? done = null;
+        switch (Text(arguments, "action") ?? "state")
+        {
+            case "state":
+                break;
+            case "speed":
+                if (arguments["speed"] is not JsonValue asked || !asked.TryGetValue<double>(out var speed))
+                    throw new ArgumentException("speed is missing: a number.");
+                Panel.SetSpeed((float)speed);
+                break;
+            case "toggle":
+                problem = Panel.Toggle(Whole("giver"), Whole("receiver"), Whole("spot"));
+                break;
+            case "press":
+                done = Panel.Press(Whole("button"), Number(arguments, "giver") ?? -1, Number(arguments, "receiver") ?? -1);
+                break;
+            case var other:
+                throw new ArgumentException($"plappy_slappy has no action '{other}'.");
+        }
+        Panel.Look();
+        return new
+        {
+            problem,
+            done,
+            calls = Slappy.Later.ToDictionary(call => call.Name, call => call.There),
+            canPace = Slappy.CanPace,
+            canDrive = Slappy.CanDrive,
+            rate = director.Speed,
+            people = director.People.Select(person => new { name = person.Name, index = person.Index, named = director.Named.Contains(person.Index), paced = Slappy.Paced(person.Index), shows = player.Paced(person.Index) }),
+            panel = new
+            {
+                available = Panel.Available,
+                dpsOn = Panel.DpsOn,
+                problem = Panel.Problem,
+                posed = Panel.Posed,
+                people = Panel.People.Select(person => new { index = person.Index, name = person.Name, you = person.You }),
+                running = Panel.Running.Select(dps => new { giver = dps.Giver, receiver = dps.Receiver, spot = dps.Spot, mine = dps.Mine, note = dps.Note }),
+                speed = Panel.Speed,
+                hearts = Panel.Hearts,
+            },
+        };
+
+        int Whole(string name) => Number(arguments, name) ?? throw new ArgumentException($"{name} is missing: a whole number.");
     }
 
     // ---- Presets ----

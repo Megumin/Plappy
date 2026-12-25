@@ -16,8 +16,8 @@
     <Compile Include="..\Plappy\Sync\*.cs" LinkBase="Plugin\Sync" />
     <Compile Include="..\Plappy\Windows\Changelog.cs" LinkBase="Plugin\Windows" />
     <Compile Include="..\Plappy\Windows\ViewSwitch.cs" LinkBase="Plugin\Windows" />
-    <!-- With stand-ins for what the playlist drives: GameStandIns.cs. -->
-    <Compile Include="..\Plappy\Game\PlayQueue.cs;..\Plappy\Game\PlayRequest.cs" LinkBase="Plugin\Game" />
+    <!-- With stand-ins for what the playlist and Slappy's panel drive: GameStandIns.cs. -->
+    <Compile Include="..\Plappy\Game\PlayQueue.cs;..\Plappy\Game\PlayRequest.cs;..\Plappy\Game\SlappyPanel.cs" LinkBase="Plugin\Game" />
     <EmbeddedResource Include="..\Plappy\Resources\silent.scd" LogicalName="silent.scd" />
   </ItemGroup>
 

@@ -1,0 +1,140 @@
+using Plappy.Game;
+using static Plappy.Tests.Support;
+
+namespace Plappy.Tests;
+
+/// <summary>What the panel shows of Slappy's DPS among the people in the animation, and what a click asks Slappy for.</summary>
+internal static class SlappyPanelScenarios
+{
+    private static (Director Director, SlappyLink Slappy, SlappyPanel Panel) Play(bool posed, params Participant[] people)
+    {
+        var (director, slappy) = (new Director { InGPose = posed, People = people }, new SlappyLink());
+        director.Play();
+        var panel = new SlappyPanel(director, slappy);
+        panel.Look();
+        return (director, slappy, panel);
+    }
+
+    private static Participant You(int index = 0, int role = 0) => new() { Name = "You", Index = index, Role = role, You = true };
+
+    private static Participant Other(string name, int index, int role) => new() { Name = name, Index = index, Role = role };
+
+    public static void Outside()
+    {
+        // The one the others are placed from comes first, whatever their role.
+        var (director, slappy, panel) = Play(false, You(0, 1), Other("Ann", 12, 0), Other("Bea", 14, 2), Other("Away", -1, 3));
+        Check(panel is { Available: true, DpsOn: true, Problem: null, Posed: false }, "it can be used");
+        Same("Ann 12, You 0, Bea 14", string.Join(", ", panel.People.Select(person => $"{person.Name} {person.Index}")), "who is here, by their roles");
+
+        Same(null, panel.Toggle(12, 0, 0), "theirs into you");
+        Same("start 12 0 True False", slappy.Asked[^1], "you receive, and aren't asked: it was your click");
+        Same(new PanelDps(12, 0, 0, true), panel.Running.Single(), "seen at once");
+        Same(null, panel.Toggle(0, 14, 2), "yours into theirs");
+        Same("start 14 2 False False", slappy.Asked[^1], "you give");
+        Same(null, panel.Toggle(12, 0, 0), "clicked again");
+        Same("end 12 0 True", slappy.Asked[^1], "it ends");
+        Same(new PanelDps(0, 14, 2, true), panel.Running.Single(), "the other goes on");
+        Check(director.Left.SequenceEqual([(12, 0, 0), (0, 14, 2), (12, 0, 0)]), "the animation leaves each of them to the user");
+
+        // Begun by the partner, or with someone else.
+        slappy.Lives.Add((14, 0, 1, false));
+        slappy.Lives.Add((0, 30, 0, true));
+        panel.Toggle(12, 14, 0);
+        Check(panel.Running.Count == 2 && panel.Running.All(dps => dps.Mine), "one a partner began is yours too, one with someone outside the animation isn't shown");
+        Same("Bea started this one. Ending it ends every DPS they started with you, and they can't start another for a few seconds.", panel.Running.Single(dps => dps.Giver == 14).Note, "what ending it does");
+        Same(null, panel.Running.Single(dps => dps.Giver == 0).Note, "one of yours just ends");
+        Same(null, panel.Toggle(14, 0, 1), "and it can be ended");
+
+        // Each into the other at the same spot.
+        slappy.Lives.AddRange([(12, 0, 0, true), (0, 12, 0, true)]);
+        Same(null, panel.Toggle(0, 12, 0), "one of the two");
+        Same("end 12 0 False", slappy.Asked[^1], "yours into theirs");
+        Check(panel.Running.Contains(new PanelDps(12, 0, 0, true)) && !panel.Running.Contains(new PanelDps(0, 12, 0, true)), "theirs into yours goes on");
+        panel.Toggle(12, 0, 0);
+
+        slappy.Answer = "only with your pairs.";
+        Same("Only with your pairs.", panel.Toggle(12, 0, 3), "Slappy's own reason, as a sentence");
+
+        slappy.Heart = 5;
+        panel.Press(9, 0, 12);
+        Same(5, panel.Hearts, "the heart as Slappy has it");
+        slappy.Asked.Clear();
+        Check(panel.Press(2, 14, 12) && slappy.Asked is ["heart 2"], "and pressed there, for whomever it goes on");
+        slappy.Idle.Add("heart 0");
+        Check(!panel.Press(0, 0, 12), "nothing done is told");
+        panel.SetSpeed(2.5f);
+        Check(slappy.Pace == 2.5f && panel.Speed == 2.5f, "the speed shows at once");
+    }
+
+    public static void Posed()
+    {
+        var (_, slappy, panel) = Play(true, Other("Ann", 201, 0), You(200, 1), Other("Bea", 202, 2));
+        Check(panel is { Posed: true, Problem: null, Hearts: 14 }, "without a DPS there is no climax for all");
+        slappy.Poses.AddRange([(205, 200, 0), (205, 206, 1)]);
+        Same(null, panel.Toggle(201, 202, 0), "two others can");
+        Check(slappy.Asked is ["pose 201 202 0"] && panel is { Hearts: 15, Running: [(201, 202, 0, true)] }, "only what is among the people of the animation shows");
+        Same(null, panel.Toggle(201, 200, 1), "the same one into another");
+        Check(panel.Running is [(201, 200, 1, true)], "which ended the first");
+        Same(null, panel.Toggle(201, 200, 1), "ended");
+        Check(slappy.Asked[^1] == "unpose 201 200 1" && panel.Running.Count == 0, "it is gone");
+
+        slappy.Asked.Clear();
+        slappy.Idle.UnionWith(["climax 201", "clean 202"]);
+        Check(panel.Press(0, 201, 202) && panel.Press(1, 201, 202) && panel.Press(2, 201, 202) && panel.Press(3, 201, 202), "one of the two is enough");
+        Check(slappy.Asked.SequenceEqual(["group", "climax 201", "climax 202", "clean 201", "clean 202", "push 202"]), "both are asked, and the one who receives");
+        slappy.Asked.Clear();
+        Check(!panel.Press(1, 205, -1) && !panel.Press(3, 201, 205) && !panel.Press(7, 201, 202) && slappy.Asked.Count == 0, "nobody outside the animation, and no other button");
+        Check(!panel.Press(2, 205, 202) && panel.Press(1, 205, 202) && panel.Press(2, -1, 200) && panel.Press(2, 200, 205), "the one of the two who is in it is enough");
+        Check(slappy.Asked.SequenceEqual(["clean 202", "climax 202", "clean 200", "clean 200"]), "and only they are asked");
+    }
+
+    public static void Refused()
+    {
+        var (director, slappy, panel) = Play(false, You(), Other("Ann", 12, 1), Other("Bea", 14, 2));
+        Same("Outside GPose, one of the two has to be you.", panel.Toggle(12, 14, 0), "not between two others");
+        Same("Pick two people of this animation.", panel.Toggle(0, 30, 0), "nor with someone else");
+        Same("Pick two people of this animation.", panel.Toggle(0, 0, 3), "nor alone");
+        Check(director.Left.Count == 0 && slappy.Asked.Count == 0, "and nothing was asked");
+
+        (director.InGPose, director.Aside) = (true, true);
+        Same("Leave GPose first. The animation goes on outside it.", panel.Toggle(0, 12, 0), "in GPose while it plays outside");
+        slappy.Heart = 15;
+        Check(!panel.Press(2, 0, 12) && panel is { Posed: false, Hearts: 0 }, "nor the heart");
+        (director.InGPose, director.Aside) = (false, false);
+
+        slappy.DpsOn = false;
+        Same("DPS is off in Slappy & Grabby.", panel.Toggle(0, 12, 0), "switched off");
+        Check(panel is { Available: true, DpsOn: false, Problem: null }, "which the switch itself says");
+        slappy.CanDrive = false;
+        slappy.Lives.Add((0, 12, 0, true));
+        Same("Slappy & Grabby is missing or too old.", panel.Toggle(0, 12, 0), "an older Slappy");
+        Check(panel is { Available: false, Problem: null, Running.Count: 0, Speed: 1, Hearts: 0 } && !panel.Press(2, 0, 12), "shows nothing");
+        panel.SetSpeed(3);
+        Same(1f, slappy.Pace, "and isn't told anything");
+        (slappy.DpsOn, slappy.CanDrive) = (true, true);
+
+        director.Stop();
+        Same("Play an animation first.", panel.Toggle(0, 12, 0), "after the end");
+        director.Make();
+        Same("The animation hasn't started yet.", panel.Toggle(0, 12, 0), "and before the next");
+        Check(!panel.Press(2, 0, 12) && slappy.Asked.Count == 0, "nothing was asked in all of that");
+
+        (_, _, panel) = Play(false, You());
+        Same("Nobody else is in this animation.", panel.Problem, "alone");
+    }
+
+    public static void Seldom()
+    {
+        var (director, slappy) = (new Director { People = [You(), Other("Ann", 12, 1)] }, new SlappyLink());
+        director.Play();
+        var now = 1000L;
+        var panel = new SlappyPanel(director, slappy, () => now);
+        for (var frame = 0; frame < 120; frame++, now += 16)
+            panel.Look();
+        Check(slappy.Reads is > 5 and <= 8, $"asked four times a second, not every frame: {slappy.Reads} in two seconds");
+        slappy.Pace = 3;
+        now += 250;
+        panel.Look();
+        Same(3f, panel.Speed, "what changes there shows soon");
+    }
+}

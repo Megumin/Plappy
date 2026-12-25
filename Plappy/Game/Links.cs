@@ -43,6 +43,17 @@ internal sealed class SlappyLink : IDisposable
     private readonly ICallGateSubscriber<List<(int, int, int)>> posed;
     private readonly ICallGateSubscriber<int, int, int, bool> pose;
     private readonly ICallGateSubscriber<int, int, int, bool> unpose;
+    // Later ones, which an older Slappy hasn't got.
+    private readonly ICallGateSubscriber<int[], float, object> pace;
+    private readonly ICallGateSubscriber<int, bool> paced;
+    private readonly ICallGateSubscriber<float> speed;
+    private readonly ICallGateSubscriber<float, bool> setSpeed;
+    private readonly ICallGateSubscriber<List<(int, int, int, bool)>> live;
+    private readonly ICallGateSubscriber<int, int, bool, bool> end;
+    private readonly ICallGateSubscriber<int> heart;
+    private readonly ICallGateSubscriber<int, bool> press;
+    private readonly ICallGateSubscriber<bool> groupClimax;
+    private readonly ICallGateSubscriber<int, bool> climax, cleanUp, pushOut;
     private readonly List<(int Giver, int Receiver, int Spot)> own = [];
     private bool startedDps;
     private long next;
@@ -62,6 +73,18 @@ internal sealed class SlappyLink : IDisposable
         posed = pi.GetIpcSubscriber<List<(int, int, int)>>("GrabbySlappy.Dps.Pose.Pairs");
         pose = pi.GetIpcSubscriber<int, int, int, bool>("GrabbySlappy.Dps.Pose.Add");
         unpose = pi.GetIpcSubscriber<int, int, int, bool>("GrabbySlappy.Dps.Pose.Remove");
+        pace = pi.GetIpcSubscriber<int[], float, object>("GrabbySlappy.Anim.Pace");
+        paced = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Anim.Paced");
+        speed = pi.GetIpcSubscriber<float>("GrabbySlappy.Dps.Speed");
+        setSpeed = pi.GetIpcSubscriber<float, bool>("GrabbySlappy.Dps.SetSpeed");
+        live = pi.GetIpcSubscriber<List<(int, int, int, bool)>>("GrabbySlappy.Dps.Live.Pairs");
+        end = pi.GetIpcSubscriber<int, int, bool, bool>("GrabbySlappy.Dps.Live.End");
+        heart = pi.GetIpcSubscriber<int>("GrabbySlappy.Heart.State");
+        press = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Heart.Press");
+        groupClimax = pi.GetIpcSubscriber<bool>("GrabbySlappy.Gpose.GroupClimax");
+        climax = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Gpose.Actor.Climax");
+        cleanUp = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Gpose.Actor.CleanUp");
+        pushOut = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Gpose.Actor.PushOut");
         received = pi.GetIpcSubscriber<string, int, string, string, long, object>("GrabbySlappy.Anim.Received");
         received.Subscribe(OnReceived);
     }
@@ -77,6 +100,16 @@ internal sealed class SlappyLink : IDisposable
 
     /// <summary>Whether that Slappy can also start one between live players.</summary>
     public bool DpsLive { get; private set; }
+
+    /// <summary>Whether that Slappy goes by the animation's speed and says when it sets a clip's itself (<see cref="Pace"/>, <see cref="Paced"/>).</summary>
+    public bool CanPace => pace.HasAction && paced.HasFunction;
+
+    /// <summary>Whether its DPS can be looked at and driven from here: the speed, what runs, and the heart.</summary>
+    public bool CanDrive => speed.HasFunction && setSpeed.HasFunction && live.HasFunction && end.HasFunction && heart.HasFunction && press.HasFunction;
+
+    /// <summary>Which of the later calls it has, by name, for the test tools.</summary>
+    public IEnumerable<(string Name, bool There)> Later => [("Anim.Pace", pace.HasAction), ("Anim.Paced", paced.HasFunction), ("Dps.Speed", speed.HasFunction), ("Dps.SetSpeed", setSpeed.HasFunction),
+        ("Dps.Live.Pairs", live.HasFunction), ("Dps.Live.End", end.HasFunction), ("Heart.State", heart.HasFunction), ("Heart.Press", press.HasFunction)];
 
     /// <summary>The user's own id at Slappy's relay; null while it isn't connected.</summary>
     public string? Self { get; private set; }
@@ -142,9 +175,23 @@ internal sealed class SlappyLink : IDisposable
         return true;
     }
 
-    /// <summary>Gives every actor back to Slappy.</summary>
+    /// <summary>
+    /// How fast the animation has these actors go, out of those <see cref="HoldPaced"/> holds; told again with each of those. Slappy's own speed
+    /// goes on top of it, and it is what Slappy puts back. For one that isn't named, that is the speed Slappy found.
+    /// </summary>
+    public void Pace(int[] named, float rate)
+    {
+        if (CanPace)
+            Call(() => { pace.InvokeAction(named, rate); return true; }, false);
+    }
+
+    /// <summary>Whether Slappy sets the speed or the time of an actor's clip now, by its own account; false also when it can't say.</summary>
+    public bool Paced(int index) => CanPace && Call(() => paced.InvokeFunc(index), false);
+
+    /// <summary>Gives every actor back to Slappy, and has it forget the animation's speed first.</summary>
     public void LetGo()
     {
+        Pace([], 1);
         if (!HoldPaced([]))
             Hold([]);
     }
@@ -172,6 +219,53 @@ internal sealed class SlappyLink : IDisposable
         var now = Call(posed.InvokeFunc, []);
         return own.RemoveAll(pair => !now.Contains(pair)) > 0 ? "one of them ended another. In GPose, Slappy & Grabby has whoever gives in one place at a time." : null;
     }
+
+    /// <summary>The same because the user wants this very one: another that ends for it is no problem then.</summary>
+    public string? PoseByHand(int giver, int receiver, int spot)
+    {
+        var why = PoseDps(giver, receiver, spot);
+        return own.Contains((giver, receiver, spot)) ? null : why;
+    }
+
+    /// <summary>Ends a DPS between two GPose actors, whoever posed it; why not, or null.</summary>
+    public string? UnposeDps(int giver, int receiver, int spot)
+    {
+        own.Remove((giver, receiver, spot));
+        return Call(() => unpose.InvokeFunc(giver, receiver, spot), false) ? null : Over;
+    }
+
+    /// <summary>
+    /// Ends the DPS between you and <paramref name="partner"/> at a spot, theirs into you when you <paramref name="receive"/>, whoever began it;
+    /// why not, or null.
+    /// </summary>
+    public string? EndDps(int partner, int spot, bool receive) => Call(() => end.InvokeFunc(partner, spot, receive), false) ? null : Over;
+
+    private const string Over = "it isn't running any more.";
+
+    /// <summary>The DPS posed in GPose, by object index.</summary>
+    public List<(int Giver, int Receiver, int Spot)> PosedPairs() => Call(posed.InvokeFunc, []);
+
+    /// <summary>The DPS that run with you in them, out of GPose, by object index, and whether they were begun here.</summary>
+    public List<(int Giver, int Receiver, int Spot, bool Mine)> LivePairs() => Call(live.InvokeFunc, []);
+
+    /// <summary>Slappy's DPS speed, 1 as 100 %.</summary>
+    public float DpsSpeed() => Call(speed.InvokeFunc, 1);
+
+    public bool SetDpsSpeed(float to) => Call(() => setSpeed.InvokeFunc(to), false);
+
+    /// <summary>Which of the heart's buttons can be pressed outside GPose, one bit each. Slappy only works it out while it is asked for.</summary>
+    public int HeartState() => Call(heart.InvokeFunc, 0);
+
+    public bool PressHeart(int button) => Call(() => press.InvokeFunc(button), false);
+
+    /// <summary>In GPose, everyone in a DPS comes together.</summary>
+    public bool GroupClimax() => Call(groupClimax.InvokeFunc, false);
+
+    public bool Climax(int actor) => Call(() => climax.InvokeFunc(actor), false);
+
+    public bool CleanUp(int actor) => Call(() => cleanUp.InvokeFunc(actor), false);
+
+    public bool PushOut(int actor) => Call(() => pushOut.InvokeFunc(actor), false);
 
     /// <summary>Ends every DPS started from here.</summary>
     public void StopDps()

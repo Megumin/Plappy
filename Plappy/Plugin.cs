@@ -62,7 +62,7 @@ public sealed class Plugin : IDalamudPlugin
         slappy = new SlappyLink(pi, log);
         var heels = new HeelsLink(pi, commands);
         var glamourer = new GlamourerLink(pi, log);
-        player = new ActorPlayer(objects, log);
+        player = new ActorPlayer(objects, slappy, log);
         var presets = new PresetBook(Path.Combine(folder, "partner-presets.json"), Path.Combine(folder, "..", "InstantEdit", "partner-presets.json"));
         var sizes = new SizesLink(pi, log);
         cast = new Cast(config, presets, new PartnerSpawner(client, interop, log), penumbra, mods, glamourer, sizes, player, objects, client, log);
@@ -127,7 +127,7 @@ public sealed class Plugin : IDalamudPlugin
         var preview = new PreviewWindow();
         windows.AddWindow(preview);
         windows.AddWindow(preview.Panel);
-        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Queue = queue };
+        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Queue = queue, Slappy = slappy, Panel = new SlappyPanel(director, slappy) };
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>

@@ -40,11 +40,15 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
     /// <summary>
     /// Where the clip should be <paramref name="elapsed"/> seconds into the animation, or null to leave it alone; its speed is then in
     /// <see cref="Speed"/>. <paramref name="playing"/>: where it is and its speed, twice while it fades into itself. <paramref name="clock"/>:
-    /// the clip of someone else that goes at its own speed. <paramref name="rate"/>: how fast the animation goes.
+    /// the clip of someone else that goes at its own speed. <paramref name="rate"/>: how fast the animation goes. <paramref name="theirs"/>:
+    /// someone else says that they set its speed now, whatever that comes to. Without that word it goes by the speed.
     /// </summary>
-    public float? Next(IReadOnlyList<(float Time, float Speed)> playing, double elapsed, float lead, float duration, bool loops, ClipPace? clock = null, float rate = 1)
+    public float? Next(IReadOnlyList<(float Time, float Speed)> playing, double elapsed, float lead, float duration, bool loops, ClipPace? clock = null, float rate = 1, bool theirs = false)
     {
         Speed = null;
+        // They are told the rate, and put it back as they let go: as good as written here, also when the next one is set in that very frame.
+        if (theirs)
+            Written.Write(rate, false);
         if (playing.Count > 0)
             seen = playing.Max(one => one.Time);
         // Put on again in the middle of the animation, it stands at its very beginning for that frame. Taken for a hold, it would go on from there,
@@ -60,7 +64,7 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
         ran |= playing.Count > 0;
         // Someone else's speed may come past the rate as the user changes one of them. That gives nothing back: what they put back is what was
         // written before.
-        var others = playing.Where(one => !Written.Has(one.Speed) && (Paced || !WrittenSpeeds.Same(one.Speed, rate))).Select(one => ((float Time, float Speed)?)one).FirstOrDefault();
+        var others = playing.Where(one => theirs || !Written.Has(one.Speed) && (Paced || !WrittenSpeeds.Same(one.Speed, rate))).Select(one => ((float Time, float Speed)?)one).FirstOrDefault();
         // Not into a clip that is held: whoever holds it moves it.
         var joining = joins != null && playing.Count > 0 && playing.All(one => one.Speed != 0);
         if (joining)
@@ -80,7 +84,7 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
         }
         Frozen = false;
         // Out of sight, whoever has set its speed may still put back the one from before.
-        if (Paced && playing.Count == 0)
+        if ((Paced || theirs) && playing.Count == 0)
             return target;
         Write();
         if (!Paced)
