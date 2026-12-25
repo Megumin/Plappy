@@ -76,10 +76,11 @@ internal sealed unsafe class BridgeTools : IDisposable
               "search": { "type": "string", "description": "Part of the name; case doesn't matter." },
               "limit": { "type": "integer", "description": "The most to list. Default 20." } } } },
           { "name": "plappy_gpose",
-            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by.",
-            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own", "move"] },
+            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by. speed has the animation that plays go at speed times its own: returns problem (null when it was set) and state, whose playing has speed, speedProblem, pacedElsewhere (another plugin sets a clip's speed) and elapsed (seconds by the animation's own time).",
+            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own", "move", "speed"] },
             "inputSchema": { "type": "object", "properties": {
-              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own", "move"], "description": "Default state." },
+              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own", "move", "speed"], "description": "Default state." },
+              "speed": { "type": "number", "description": "speed: 1 as the mod has it; held to 0.25 to 2." },
               "person": { "type": "integer", "description": "move: whom, counted from 0 in the order the animation's people are placed (state's playing.people)." },
               "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" },
               "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own: the partner's id from state." },
@@ -157,7 +158,8 @@ internal sealed unsafe class BridgeTools : IDisposable
         inGPose = client.IsGPosing,
         you = director.YourIndex(),
         target = director.Target(),
-        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index }) },
+        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index }),
+            speed = director.Speed, speedProblem = director.SpeedProblem, pacedElsewhere = director.PacedElsewhere, elapsed = director.Elapsed },
         castProblem = cast.Problem,
         partners = cast.Actors.Select(Partner),
         scene = Enumerable.Range(200, 40).Select(Actor).OfType<object>(),
@@ -255,6 +257,12 @@ internal sealed unsafe class BridgeTools : IDisposable
                     return new { problem = director.MoveProblem ?? $"The animation has no person {who}.", state = State() };
                 director.MoveInGroup(who, drawn.At + new Vector3(Part(arguments, "x"), Part(arguments, "y"), Part(arguments, "z")), drawn.Yaw + Part(arguments, "turn"));
                 return new { problem = (string?)null, state = State() };
+            case "speed":
+                if (arguments["speed"] is not JsonValue asked || !asked.TryGetValue<double>(out var speed))
+                    throw new ArgumentException("speed is missing: a number.");
+                var why = director.SpeedProblem;
+                director.SetSpeed((float)speed);
+                return new { problem = why, state = State() };
             case var other:
                 throw new ArgumentException($"plappy_gpose has no action '{other}'.");
         }

@@ -19,6 +19,11 @@ internal sealed class Invited(string uid)
 
     /// <summary>When they were asked, then when they began to look for the file.</summary>
     public long Since { get; set; }
+
+    public Can Can { get; set; }
+
+    /// <summary>The number of the last speed they asked for.</summary>
+    public int Asked { get; set; }
 }
 
 /// <summary>
@@ -40,6 +45,9 @@ internal sealed class PairSession
 
     private readonly List<Invited> invited = [];
     private long? offset;
+    // The host's clock as last told, and the speed asked of the host that isn't answered yet.
+    private Pace? told;
+    private float? awaited;
 
     private PairSession(string id, bool host, string self, HostPacket packet, long now)
     {
@@ -67,6 +75,12 @@ internal sealed class PairSession
     /// <summary>The start on this machine's clock (Unix ms) once playing.</summary>
     public long StartAt { get; private set; }
 
+    /// <summary>The clock everyone goes by once playing, on this machine's time.</summary>
+    public Pace Pace { get; private set; }
+
+    /// <summary>For someone who joined: the speed they last asked the host for, with its number.</summary>
+    public (float Rate, int Seq)? Ask { get; private set; }
+
     /// <summary>Why it ended, for the window; empty when it just stopped.</summary>
     public string Ending { get; private set; } = string.Empty;
 
@@ -85,10 +99,16 @@ internal sealed class PairSession
     /// </summary>
     public bool Settled => !Host || invited.TrueForAll(person => person.Answer is JoinStage.Missing or JoinStage.Preparing or JoinStage.Ready);
 
+    /// <summary>
+    /// Whose Plappy can't do <paramref name="what"/>; null when everyone's can. The host knows of everyone. For the others it is the host's uid,
+    /// who tells for all and not whose it is.
+    /// </summary>
+    public string? Without(Can what) => Host ? invited.Find(person => !person.Can.HasFlag(what))?.Uid : Packet.Can.HasFlag(what) ? null : HostUid;
+
     /// <summary>A new session with this client as the host; the first role is theirs.</summary>
     public static PairSession Invite(HostPacket packet, long now)
     {
-        var session = new PairSession(packet.Session, true, packet.Roles[0].Uid, packet with { Start = 0 }, now);
+        var session = new PairSession(packet.Session, true, packet.Roles[0].Uid, packet with { Start = 0, Can = packet.Can & ~Can.Speed }, now);
         foreach (var role in packet.Roles.Skip(1))
             session.invited.Add(new Invited(role.Uid) { Since = now });
         return session;
@@ -114,6 +134,26 @@ internal sealed class PairSession
             Packet = Packet with { Height = height };
     }
 
+    /// <summary>
+    /// Another speed while it plays. The host sets it for everyone. Someone who joined only asks: theirs changes with the host's answer, so that
+    /// both stay on one clock.
+    /// </summary>
+    public void Turn(float rate, long now)
+    {
+        if (Stage != SessionStage.Playing || rate == (awaited ?? Pace.Rate))
+            return;
+        if (Host)
+            Set(rate, now);
+        else
+            (awaited, Ask) = (rate, (rate, (Ask?.Seq ?? 0) + 1));
+    }
+
+    private void Set(float rate, long now)
+    {
+        Pace = Pace.Turn(rate, now);
+        Packet = Packet with { Pace = Pace };
+    }
+
     /// <summary>A packet from <paramref name="uid"/>, <paramref name="age"/> being this clock at its arrival less theirs at its sending.</summary>
     public void Receive(string uid, object packet, long age, long now)
     {
@@ -126,12 +166,29 @@ internal sealed class PairSession
             if (host.Roles.Select(role => (role.Uid, role.Key, role.Hash)).SequenceEqual(Packet.Roles.Select(role => (role.Uid, role.Key, role.Hash))))
                 Packet = Stage == SessionStage.Preparing
                     ? host with { Dps = Packet.Dps, Round = Packet.Round }
-                    : Packet with { Height = host.Height, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
+                    : Packet with { Height = host.Height, Can = host.Can, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
             if (host.Start != 0 && Stage == SessionStage.Preparing)
                 Start(Math.Clamp(host.Start + offset.Value, now - 60_000, now + 10_000));
+            // Only as it changes: read anew with every packet, the clips would move with each better guess of the other clock.
+            if (Stage == SessionStage.Playing && host.Pace is { } pace && pace != told)
+            {
+                (told, awaited) = (pace, null);
+                Pace = pace with { Since = Math.Max(StartAt, Math.Min(pace.Since + offset.Value, now + 10_000)) };
+            }
         }
         else if (Host && packet is JoinPacket join && join.Session == Id && invited.Find(person => person.Uid == uid) is { } person)
         {
+            person.Can = join.Can;
+            var can = Without(Can.Speed) == null ? Packet.Can | Can.Speed : Packet.Can & ~Can.Speed;
+            if (can != Packet.Can)
+                Packet = Packet with { Can = can };
+            if (join.Ask is var (rate, seq) && seq != person.Asked)
+            {
+                person.Asked = seq;
+                // Also at the speed it has: they wait for the answer. Not in the moment before the start, which has to stay the same for everyone.
+                if (Stage == SessionStage.Playing && now >= StartAt && Without(Can.Speed) == null)
+                    Set(rate, now);
+            }
             // Told on to everyone with the roles.
             if (join.Place is { } place)
                 Packet = Packet with { Roles = [.. Packet.Roles.Select(role => role.Uid == uid ? role with { Place = place } : role)] };
@@ -195,6 +252,7 @@ internal sealed class PairSession
     private void Start(long at)
     {
         StartAt = at;
+        Pace = Pace.From(at);
         Stage = SessionStage.Playing;
     }
 }

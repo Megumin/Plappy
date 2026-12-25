@@ -51,6 +51,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     // When everyone of a casting was there, but for a redraw.
     private long gatheredAt;
     private long startAt;
+    private Pace pace;
     // Seconds until an emote that plays once is over (0 for a loop), and whether it then starts over.
     private double length;
     private bool repeats;
@@ -109,15 +110,48 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     public IReadOnlyList<Participant> People => stage?.People ?? [];
 
-    /// <summary>Seconds into the animation; for the picture job.</summary>
-    public double Elapsed => startedOn ? (Now - startAt) / 1000.0 : 0;
+    /// <summary>Seconds into the animation, by its own time: at half the speed, half as many pass.</summary>
+    public double Elapsed => startedOn ? pace.Seconds(Now) : 0;
 
     /// <summary>Moves everyone to <paramref name="seconds"/> into the animation; for the picture job.</summary>
     public void SkipTo(double seconds)
     {
         if (startedOn && session == null)
-            startAt = Now - (long)(seconds * 1000);
+            pace = pace.SkipTo(seconds, Now);
     }
+
+    public const float MinSpeed = Pace.Slowest, MaxSpeed = Pace.Fastest;
+
+    /// <summary>How fast the animation goes; 1 as the mod has it. Everyone in it goes at the same speed.</summary>
+    public float Speed => startedOn ? pace.Rate : 1;
+
+    /// <summary>Why the speed can't be set now, for the user; null when it can.</summary>
+    public string? SpeedProblem => !Active ? "Play an animation first."
+        : !startedOn ? "The animation hasn't started yet."
+        : kind != Kind.GPose && client.IsGPosing ? "Leave GPose first. The animation goes on outside it."
+        : session?.Without(Can.Speed) is { } uid ? $"{(!session.Host ? "Someone" : NameOf(uid) is not "your partner" and var name ? name : "Your partner")}'s Plappy is too old for this."
+        : null;
+
+    /// <summary>
+    /// Has it go on at another speed from where it is, unless there is a <see cref="SpeedProblem"/>. Someone who joined asks the host, and
+    /// <see cref="Speed"/> follows once the host has told everyone.
+    /// </summary>
+    public void SetSpeed(float speed)
+    {
+        if (SpeedProblem != null || float.IsNaN(speed))
+            return;
+        speed = Pace.Fit(speed);
+        if (session != null)
+        {
+            session.Turn(speed, Now);
+            pace = session.Pace;
+        }
+        else if (speed != pace.Rate)
+            pace = pace.Turn(speed, Now);
+    }
+
+    /// <summary>Whether another plugin sets the speed of a clip in it right now: Slappy's DPS speed, or its climax.</summary>
+    public bool PacedElsewhere => startedOn && stage is { } on && on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Paced(person.Index));
 
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
@@ -621,6 +655,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             {
                 Recheck(on);
                 Hold(on, now);
+                // A speed someone asks for meanwhile is for everyone else's screen too.
+                Tell();
             }
             else
                 Finish("Stopped: you opened GPose.", true, "Your partner is in GPose.");
@@ -710,15 +746,16 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                     : you.Files == null ? "Getting the animation from your partner…" : "Waiting for everyone…");
                 return;
             }
-            startAt = session.StartAt;
+            (startAt, pace) = (session.StartAt, session.Pace);
         }
         else if (!startedOn)
         {
             if (!ready || !on.Ready)
                 return;
-            startAt = now;
+            (startAt, pace) = (now, Pace.From(now));
         }
-        if (now < startAt)
+        var seconds = pace.Seconds(now);
+        if (seconds < 0)
             return;
         if (!startedOn)
         {
@@ -732,7 +769,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             hidden.ForEach(person => person.Told = true);
             Say(string.Join(" ", hidden.Select(person => $"{person.Name} can't be shown here: {person.Problem}")));
         }
-        var seconds = (now - startAt) / 1000.0;
         // Played once, it ends with its clips: one slowed down by Slappy, or held at its climax, takes longer than its length.
         if (!repeats && length > 0 && seconds >= length && !on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Unfinished(person.Index)))
         {
@@ -749,7 +785,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         var key = OwnKey(you);
         if (!ownFailed && you.Detour == null && AnimPaths.PoseOf(key).Posture == Posture.Emote && !Wanted(you))
             ownFailed = !own!.Step(player.At(0), key, now);
-        on.Play(elapsed, now, kind == Kind.GPose);
+        on.Play(elapsed, pace.Rate, now, kind == Kind.GPose);
         var placed = Position(on, now);
         StartDps(on);
         // Held by an older Slappy, they would never go at the speed set there, nor through its climax. Letting go starts nothing over there, and a
@@ -1077,7 +1113,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         {
             invitations.Over(host.Session);
             // Said only while nothing else is: Slappy tells one thing at a time.
-            if (session == null && Send(PairPacket.Write(new JoinPacket(host.Session, JoinStage.Failed, there)), [uid], host.Session, host.Name) == null)
+            if (session == null && Send(PairPacket.Write(new JoinPacket(host.Session, JoinStage.Failed, there) { Can = Can.Speed }), [uid], host.Session, host.Name) == null)
                 relayUntil = now + FailureShown;
             Notice?.Invoke($"\"{host.Name}\" didn't start: {here}", true);
             return;
@@ -1116,7 +1152,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private void Answer(JoinStage at, string why)
     {
         if (session is { Host: false })
-            Send(PairPacket.Write(new JoinPacket(session.Id, at, why) { Place = ownSpot }), [session.HostUid], session.Id, Title);
+            Send(PairPacket.Write(new JoinPacket(session.Id, at, why) { Place = ownSpot, Can = Can.Speed, Ask = session.Ask }), [session.HostUid], session.Id, Title);
     }
 
     private string? Send(string packet, string[] uids, string id, string? title)

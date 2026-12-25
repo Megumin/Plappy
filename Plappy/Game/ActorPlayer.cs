@@ -23,6 +23,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     private readonly Dictionary<int, Held> held = [];
     // By the actor and the clip's length.
     private readonly Dictionary<(int Index, float Length), ClipPace> paces = [];
+    // The speeds that were written on clips no longer kept in time, on whom, and on which controls: for as long as one of those is there.
+    private readonly Dictionary<(int Index, float Length), (nint Address, uint Entity, WrittenSpeeds Speeds, Dictionary<nint, SpeedBack> Controls)> written = [];
     private readonly Dictionary<(string Path, long Size, long Written), List<ClipFacts>> facts = [];
     private readonly Dictionary<string, (long At, List<ClipFacts> Clips)> recent = [];
     // GPose actors still to be put back on what they played before an animation.
@@ -226,7 +228,13 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// <summary>
     /// Drops the hold at an index where someone else is by now, and writes nothing to them: they may have the same address as the one who was held.
     /// </summary>
-    public void Forget(int index) => held.Remove(index);
+    public void Forget(int index)
+    {
+        held.Remove(index);
+        foreach (var (key, pace) in paces)
+            if (key.Index == index)
+                pace.Written.Clear();
+    }
 
     /// <summary>
     /// Has a GPose actor play again what it played before an animation, mostly its idle pose, once it is drawn again and stands in the plain
@@ -250,6 +258,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// <summary>Every tick: puts back those who are drawn again by now. Someone who plays something else by then is left alone.</summary>
     public void Resume()
     {
+        OwnSpeed();
         if (resuming.Count == 0)
             return;
         var now = Environment.TickCount64;
@@ -277,10 +286,46 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         foreach (var index in held.Keys.ToArray())
             Release(index);
         StartOver();
+        OwnSpeed();
     }
 
     /// <summary>Has every clip go by the shared clock again, whatever its speed was before.</summary>
-    public void StartOver() => paces.Clear();
+    public void StartOver()
+    {
+        foreach (var (key, pace) in paces)
+            // Without a body its controls are gone too.
+            if (pace.Written.Any && At(key.Index) is var character && Skeleton(character) != null)
+                written[key] = ((nint)character, character->GameObject.EntityId, pace.Written,
+                    Controls(character).Where(one => one.Length == key.Length).Select(one => one.Control).Distinct().ToDictionary(control => control, _ => new SpeedBack(pace.Written)));
+        paces.Clear();
+    }
+
+    /// <summary>
+    /// Has the clips that Plappy set to another speed and no longer keeps go at their own again: your own emote plays on after an animation.
+    /// They are looked at for as long as they are there, also at 1: Slappy puts back the speed it had from Plappy only when it lets go.
+    /// </summary>
+    private void OwnSpeed()
+    {
+        if (written.Count == 0)
+            return;
+        foreach (var (key, was) in written.ToArray())
+        {
+            var character = At(key.Index);
+            List<nint> there = Skeleton(character) != null && (nint)character == was.Address && character->GameObject.EntityId == was.Entity
+                ? [.. Controls(character).Where(one => one.Length == key.Length && was.Controls.ContainsKey(one.Control)).Select(one => one.Control)] : [];
+            foreach (var pointer in there)
+            {
+                var control = (hkaDefaultAnimationControl*)pointer;
+                if (was.Controls[pointer].Due(control->PlaybackSpeed))
+                    control->PlaybackSpeed = 1;
+            }
+            // The game gives an address again: one that is gone is never looked for again.
+            foreach (var gone in was.Controls.Keys.Except(there).ToArray())
+                was.Controls.Remove(gone);
+            if (there.Count == 0)
+                written.Remove(key);
+        }
+    }
 
     /// <summary>Whether a clip of the actor's still has to join in with another's (<see cref="Follow"/>).</summary>
     public bool Joins(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Joins);
@@ -317,16 +362,19 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// <summary>Whether the actor's clip that plays once goes at a speed set elsewhere and hasn't reached its end yet.</summary>
     public bool Unfinished(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Unfinished(pace.Key.Length));
 
+    /// <summary>Whether another plugin sets the speed of the actor's clip.</summary>
+    public bool Paced(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Paced);
+
     /// <summary>Whether another plugin has stopped the actor's clip.</summary>
     public bool Frozen(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Frozen);
 
     /// <summary>
-    /// Moves the clips of <paramref name="file"/> on the actor to where they should be <paramref name="elapsed"/> seconds after the start,
-    /// when they are off by more than anyone sees and nobody else sets their speed (<see cref="ClipPace"/>). Whether one of them was there. A
-    /// clip is known by its length. <paramref name="clock"/>: an actor with a pace of its own (<see cref="OwnPace"/>), whose clock they go by
-    /// once their speed is their own again; -1 for none.
+    /// Moves the clips of <paramref name="file"/> on the actor to where they should be <paramref name="elapsed"/> seconds into the animation,
+    /// when they are off by more than anyone sees, and has them go at its <paramref name="rate"/>, unless someone else sets their speed
+    /// (<see cref="ClipPace"/>). Whether one of them was there. A clip is known by its length. <paramref name="clock"/>: an actor with a pace of
+    /// its own (<see cref="OwnPace"/>), whose clock they go by once their speed is their own again; -1 for none.
     /// </summary>
-    public bool Keep(int index, string file, double elapsed, float lead, bool loops, int clock)
+    public bool Keep(int index, string file, double elapsed, float rate, float lead, bool loops, int clock)
     {
         var character = At(index);
         if (Skeleton(character) == null)
@@ -334,35 +382,29 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         List<ClipFacts> clips;
         try { clips = Recent(file); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
-        var playing = new List<(nint Control, float Length)>();
-        for (var buffer = 0; buffer < 2; buffer++)
-        {
-            var animated = character->GetCharacterBase()->Skeleton->PartialSkeletons[0].GetHavokAnimatedSkeleton(buffer);
-            if (animated == null || animated->AnimationControls.Length is < 1 or > MaxControls || animated->AnimationControls.Data == null)
-                continue;
-            for (var i = 0; i < animated->AnimationControls.Length; i++)
-            {
-                var control = (hkaDefaultAnimationControl*)animated->AnimationControls[i].Value;
-                if (control == null || control->Binding.ptr == null || control->Binding.ptr->Animation.ptr == null)
-                    continue;
-                var duration = control->Binding.ptr->Animation.ptr->Duration;
-                if (clips.Any(clip => Math.Abs(clip.Duration - duration) < DurationTolerance))
-                    playing.Add(((nint)control, duration));
-            }
-        }
+        var playing = Controls(character).FindAll(one => clips.Any(clip => Math.Abs(clip.Duration - one.Length) < DurationTolerance));
         foreach (var same in playing.GroupBy(one => one.Length, one => one.Control))
         {
-            // One that has faded out keeps whatever speed it had.
+            if (!paces.TryGetValue((index, same.Key), out var pace))
+                paces[(index, same.Key)] = pace = written.Remove((index, same.Key), out var before) ? new ClipPace(before.Speeds) : new ClipPace();
+            // One that has faded out doesn't tell whose the speed is. It is set along when it has Plappy's: it may show again, and would pass for
+            // someone else's at the one from before.
             var shown = new List<(float Time, float Speed)>();
+            var ours = new List<nint>();
             foreach (var pointer in same)
             {
                 var control = (hkaDefaultAnimationControl*)pointer;
                 if (control->EaseStatus != hkaDefaultAnimationControl.EaseStatusEnum.EasedOut)
                     shown.Add((control->LocalTime, control->PlaybackSpeed));
+                else if (!pace.Written.Has(control->PlaybackSpeed))
+                    continue;
+                ours.Add(pointer);
             }
-            if (!paces.TryGetValue((index, same.Key), out var pace))
-                paces[(index, same.Key)] = pace = new ClipPace();
-            if (pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock)) is not { } target)
+            var next = pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock), rate);
+            if (pace.Speed is { } speed)
+                foreach (var pointer in ours)
+                    ((hkaDefaultAnimationControl*)pointer)->PlaybackSpeed = speed;
+            if (next is not { } target)
                 continue;
             foreach (var pointer in same)
             {
@@ -372,6 +414,25 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
             }
         }
         return playing.Count > 0;
+    }
+
+    /// <summary>The body's animation controls with the length of their clips; the caller has checked that it is drawn.</summary>
+    private static List<(nint Control, float Length)> Controls(Character* character)
+    {
+        var found = new List<(nint Control, float Length)>();
+        for (var buffer = 0; buffer < 2; buffer++)
+        {
+            var animated = character->GetCharacterBase()->Skeleton->PartialSkeletons[0].GetHavokAnimatedSkeleton(buffer);
+            if (animated == null || animated->AnimationControls.Length is < 1 or > MaxControls || animated->AnimationControls.Data == null)
+                continue;
+            for (var i = 0; i < animated->AnimationControls.Length; i++)
+            {
+                var control = (hkaDefaultAnimationControl*)animated->AnimationControls[i].Value;
+                if (control != null && control->Binding.ptr != null && control->Binding.ptr->Animation.ptr != null)
+                    found.Add(((nint)control, control->Binding.ptr->Animation.ptr->Duration));
+            }
+        }
+        return found;
     }
 
     // Through the game's own call: on you, the lock also sets a condition that blocks emotes and more until it is told of the change.

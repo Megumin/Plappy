@@ -1,14 +1,13 @@
 namespace Plappy.Sync;
 
 /// <summary>
-/// Whether a clip goes by the shared clock now. At another speed than its own, someone else plays it (Slappy's DPS speed or its climax), and it
+/// Whether a clip goes by the shared clock now. At a speed that isn't Plappy's, someone else plays it (Slappy's DPS speed or its climax), and it
 /// is left alone; afterwards it goes on from where it is, as far from the clock as it got. Whoever comes after goes by that one's clock, with
 /// their own lead: Slappy's climax holds everyone at the same time of the clip. No game access: the offline tests compile this file.
 /// </summary>
-internal sealed class ClipPace
+/// <param name="speeds">What Plappy wrote on the clip before, when that is known.</param>
+internal sealed class ClipPace(WrittenSpeeds? speeds = null)
 {
-    private const float SpeedTolerance = .005f;
-
     // Seconds ahead of the clock, over all rounds of a loop, so it means the same for one of another length.
     private double ahead;
     private ClipPace? joins;
@@ -16,6 +15,12 @@ internal sealed class ClipPace
     private bool ran;
     // Its latest time, for one that plays once.
     private float seen;
+
+    /// <summary>The speeds Plappy wrote on it, which are its own wherever they come from.</summary>
+    public WrittenSpeeds Written { get; } = speeds ?? new WrittenSpeeds();
+
+    /// <summary>What to set its speed to, by the last <see cref="Next"/>; null to leave it alone.</summary>
+    public float? Speed { get; private set; }
 
     /// <summary>Whether someone else sets its speed.</summary>
     public bool Paced { get; private set; }
@@ -33,32 +38,44 @@ internal sealed class ClipPace
     public bool Unfinished(float duration) => Paced && seen < duration - Phase.Tolerance;
 
     /// <summary>
-    /// Where the clip should be <paramref name="elapsed"/> seconds after the start, or null to leave it alone. <paramref name="playing"/>: where
-    /// it is and its speed, twice while it fades into itself. <paramref name="clock"/>: the clip of someone else that goes at its own speed.
+    /// Where the clip should be <paramref name="elapsed"/> seconds into the animation, or null to leave it alone; its speed is then in
+    /// <see cref="Speed"/>. <paramref name="playing"/>: where it is and its speed, twice while it fades into itself. <paramref name="clock"/>:
+    /// the clip of someone else that goes at its own speed. <paramref name="rate"/>: how fast the animation goes.
     /// </summary>
-    public float? Next(IReadOnlyList<(float Time, float Speed)> playing, double elapsed, float lead, float duration, bool loops, ClipPace? clock = null)
+    public float? Next(IReadOnlyList<(float Time, float Speed)> playing, double elapsed, float lead, float duration, bool loops, ClipPace? clock = null, float rate = 1)
     {
+        Speed = null;
         if (playing.Count > 0)
             seen = playing.Max(one => one.Time);
         if (!ran && playing.Any(one => one.Speed == 0))
             return null;
         ran |= playing.Count > 0;
+        // Someone else's speed may come past the rate as the user changes one of them. That gives nothing back: what they put back is what was
+        // written before.
+        var others = playing.Where(one => !Written.Has(one.Speed) && (Paced || !WrittenSpeeds.Same(one.Speed, rate))).Select(one => ((float Time, float Speed)?)one).FirstOrDefault();
         // Not into a clip that is held: whoever holds it moves it.
         var joining = joins != null && playing.Count > 0 && playing.All(one => one.Speed != 0);
         if (joining)
             (ahead, joins) = (joins!.ahead, null);
         var target = Phase.Target(elapsed + ahead, lead, duration, loops);
         if (joining)
+        {
+            if (others == null)
+                Write();
             return target;
-        foreach (var (time, speed) in playing)
-            if (!(Math.Abs(speed - 1) <= SpeedTolerance))
-            {
-                GoOnFrom(time);
-                (Paced, Frozen) = (true, speed == 0);
-                return null;
-            }
+        }
+        if (others is var (time, speed))
+        {
+            GoOnFrom(time);
+            (Paced, Frozen) = (true, speed == 0);
+            return null;
+        }
         Frozen = false;
-        if (!Paced || playing.Count == 0)
+        // Out of sight, whoever has set its speed may still put back the one from before.
+        if (Paced && playing.Count == 0)
+            return target;
+        Write();
+        if (!Paced)
             return target;
         Paced = false;
         if (clock != null)
@@ -69,6 +86,12 @@ internal sealed class ClipPace
         var now = playing.MinBy(one => Math.Abs(Phase.Error(one.Time, target, duration, loops))).Time;
         GoOnFrom(now);
         return now;
+
+        void Write()
+        {
+            Written.Write(rate, playing.Count > 0 && playing.All(one => one.Speed == Written.Last));
+            Speed = rate;
+        }
 
         void GoOnFrom(float time) => ahead = loops ? ahead + Phase.Error(target, time, duration, loops) : time - elapsed - lead;
     }

@@ -44,6 +44,16 @@ internal readonly record struct Placement(float Left, float Up, float Forward, f
 /// </summary>
 internal sealed record PacketRole(string Uid, string Name, string Key, string Hash, long Size, string Carrier, Placement Place, float Lead);
 
+/// <summary>What someone's Plappy can do beyond the packets of 1.0.0, told as one number: an older one tells nothing.</summary>
+[Flags]
+internal enum Can
+{
+    None = 0,
+
+    /// <summary>Plays an animation at another speed than its own.</summary>
+    Speed = 1,
+}
+
 /// <summary>
 /// What the host tells everyone: the roles, theirs first, and once everybody is ready, when it starts (the host's clock, Unix ms; 0 before).
 /// </summary>
@@ -60,6 +70,12 @@ internal sealed record HostPacket(string Session, string Name, string Source, lo
     /// Heels has the host drawn. Null from a Plappy that doesn't tell it (1.0.0).
     /// </summary>
     public float? Height { get; init; }
+
+    /// <summary>What the host's Plappy can do. <see cref="Can.Speed"/> is told only once everyone else's can too: the others don't know of each other.</summary>
+    public Can Can { get; init; }
+
+    /// <summary>The clock everyone goes by since the speed was changed, on the host's time as <see cref="Start"/> is; null until then.</summary>
+    public Pace? Pace { get; init; }
 }
 
 internal enum JoinStage
@@ -82,6 +98,14 @@ internal sealed record JoinPacket(string Session, JoinStage Stage, string Why)
 {
     /// <summary>Where they put themselves, from the host's spot; null while they stand where the host's packet says.</summary>
     public Placement? Place { get; init; }
+
+    public Can Can { get; init; }
+
+    /// <summary>
+    /// The speed they last asked the host for, and how many times they have asked: a state is told again and again, and is one wish only.
+    /// Null before the first.
+    /// </summary>
+    public (float Rate, int Seq)? Ask { get; init; }
 }
 
 /// <summary>
@@ -97,6 +121,8 @@ internal static partial class PairPacket
     // 2: the answers Missing and Preparing (2026-12-23).
     private const int Version = 2;
     public const int MinRound = 300, MaxRound = 600_000;
+    // Seconds into an animation, over all its rounds: months.
+    private const double MaxAt = 1e7;
     // Letters as they are: escaped, a Japanese name takes six times its length, and three people's don't fit.
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -126,6 +152,10 @@ internal static partial class PairPacket
             text["l"] = packet.Round;
         if (packet.Height is { } height)
             text["h"] = Short(height);
+        if (packet.Can != Can.None)
+            text["c"] = (int)packet.Can;
+        if (packet.Pace is { } pace)
+            text["p"] = new JsonArray(Short(pace.Rate), pace.Since, Math.Round(pace.At, 4));
         return text.ToJsonString(Plain);
     }
 
@@ -134,6 +164,10 @@ internal static partial class PairPacket
         var text = new JsonObject { ["v"] = Version, ["k"] = "j", ["s"] = packet.Session, ["st"] = (int)packet.Stage, ["w"] = Cut(packet.Why, 100) };
         if (packet.Place is { } place)
             text["o"] = new JsonArray(Short(place.Left), Short(place.Up), Short(place.Forward), Short(place.Turn));
+        if (packet.Can != Can.None)
+            text["c"] = (int)packet.Can;
+        if (packet.Ask is var (rate, seq))
+            text["p"] = new JsonArray(Short(rate), seq);
         return text.ToJsonString(Plain);
     }
 
@@ -167,8 +201,20 @@ internal static partial class PairPacket
         Placement? place = null;
         if (root.TryGetProperty("o", out var own) && (own.GetArrayLength() != 4 || (place = Place(own, 0)) == null))
             return null;
-        return Enum.IsDefined(stage) ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place } : null;
+        (float, int)? ask = null;
+        if (root.TryGetProperty("p", out var asked))
+        {
+            if (asked.GetArrayLength() != 2 || Rate(asked[0]) is not { } rate)
+                return null;
+            ask = (rate, asked[1].GetInt32());
+        }
+        return Enum.IsDefined(stage) ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask } : null;
     }
+
+    private static Can Able(JsonElement root) => root.TryGetProperty("c", out var can) ? (Can)can.GetInt32() : Can.None;
+
+    /// <summary>A speed; null for one nobody can set.</summary>
+    private static float? Rate(JsonElement node) => node.GetSingle() is >= Pace.Slowest and <= Pace.Fastest and var rate ? rate : null;
 
     /// <summary>Four numbers of a list from <paramref name="first"/> on; null when nobody can stand there.</summary>
     private static Placement? Place(JsonElement node, int first)
@@ -208,9 +254,17 @@ internal static partial class PairPacket
         float? height = root.TryGetProperty("h", out var shoes) ? shoes.GetSingle() : null;
         if (height is { } raised && !Within(raised, 5))
             return null;
+        Pace? pace = null;
+        if (root.TryGetProperty("p", out var paced))
+        {
+            if (paced.GetArrayLength() != 3 || Rate(paced[0]) is not { } rate || !(Math.Abs(paced[2].GetDouble()) <= MaxAt))
+                return null;
+            pace = new Pace(paced[2].GetDouble(), rate, paced[1].GetInt64());
+        }
         return roles.DistinctBy(role => role.Uid).Count() != roles.Count
             ? null
-            : new HostPacket(session, Clean(root.GetProperty("n").GetString(), 60), Clean(root.GetProperty("m").GetString(), 60), root.GetProperty("t").GetInt64(), roles) { Dps = dps, Round = round, Height = height };
+            : new HostPacket(session, Clean(root.GetProperty("n").GetString(), 60), Clean(root.GetProperty("m").GetString(), 60), root.GetProperty("t").GetInt64(), roles)
+                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace };
     }
 
     public static string NewSession() => Random.Shared.Next().ToString("x8", CultureInfo.InvariantCulture);

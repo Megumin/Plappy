@@ -374,10 +374,11 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
     private string? Problem(Participant person) => person.Files!.Paps.Values.Select(file => player.Problem(person.Index, file)).FirstOrDefault(why => why != null);
 
     /// <summary>
-    /// Keeps the animation going on everyone, <paramref name="elapsed"/> seconds after its start. Whoever's own emote isn't playing it after a
-    /// moment gets it from here, on this screen, unless they went on to something else (<see cref="Watch"/>).
+    /// Keeps the animation going on everyone, <paramref name="elapsed"/> seconds into it and <paramref name="rate"/> times as fast as it was
+    /// made. Whoever's own emote isn't playing it after a moment gets it from here, on this screen, unless they went on to something else
+    /// (<see cref="Watch"/>).
     /// </summary>
-    public void Play(double elapsed, long now, bool force)
+    public void Play(double elapsed, float rate, long now, bool force)
     {
         player.Tick();
         // Whoever joins in goes last, by where the others are in this frame.
@@ -414,7 +415,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                 continue;
             }
             if (on)
-                player.Keep(person.Index, files.Main, elapsed, person.Lead, timeline.Loops,
+                player.Keep(person.Index, files.Main, elapsed, rate, person.Lead, timeline.Loops,
                     people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 } && player.OwnPace(other.Index))?.Index ?? -1);
         }
         if (now < nextLook)

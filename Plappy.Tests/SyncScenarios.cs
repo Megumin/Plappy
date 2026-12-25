@@ -31,7 +31,8 @@ internal static class SyncScenarios
             var longest = PairPacket.Write(new HostPacket(sent.Session, Long(200), Long(200), sent.Start, [.. Enumerable.Range(0, PairPacket.MaxRoles).Select(i =>
                 new PacketRole(new string((char)('a' + i), 36), "x" + Long(60), "emote/some_long_emote_name_loop", Hash, PairPacket.MaxFile,
                     "chara/human/c1801/animation/a0001/bt_common/emote/some_long_emote_name.pap", new Placement(1.2345f, 1.2345f, 1.2345f, 123.4567f), 1.2345f))])
-                { Dps = [.. Enumerable.Repeat(new DpsLink(0, 1, 2), DpsLink.Most)], Round = PairPacket.MaxRound, Height = -.1234f });
+                { Dps = [.. Enumerable.Repeat(new DpsLink(0, 1, 2), DpsLink.Most)], Round = PairPacket.MaxRound, Height = -.1234f,
+                    Can = Can.Speed, Pace = new Pace(123456.7891, 1.2345f, sent.Start) });
             Check(longest.Length <= PairPacket.MaxLength && PairPacket.Read(longest) is HostPacket { Roles.Count: PairPacket.MaxRoles }, $"the longest packet fits and is read, named {letter}: {longest.Length}");
         }
 
