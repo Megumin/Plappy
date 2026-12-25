@@ -4,6 +4,8 @@ using Dalamud.Interface;
 using LinkUi;
 using Plappy.Game;
 using Plappy.Library;
+using Plappy.Sync;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -12,6 +14,8 @@ internal sealed partial class LibraryWindow
 {
     private int myRole;
     private string?[] partners = [];
+    // Which role each row of the role sliders sits on. Who plays what stays by role, above and in picks: a drag moves those along.
+    private RoleSeats seats = new(0);
     private PairAnimation? edited;
     // A new animation, in the library only once it is saved.
     private PairAnimation? draft;
@@ -30,6 +34,7 @@ internal sealed partial class LibraryWindow
         note = string.Empty;
         myRole = 0;
         partners = new string?[animation?.Roles.Count ?? 0];
+        seats = new RoleSeats(partners.Length);
         roleKeys.Clear();
         roleGroups.Clear();
     }
@@ -62,15 +67,22 @@ internal sealed partial class LibraryWindow
         ImGui.Spacing();
 
         if (animation.Roles.Count != partners.Length)
+        {
             partners = new string?[animation.Roles.Count];
+            seats.Resize(partners.Length);
+        }
         myRole = Math.Clamp(myRole, 0, Math.Max(0, animation.Roles.Count - 1));
         // With one person who can take part there is nothing to choose, also when they come after the animation was picked.
         if (partners.Length == 2 && partners[1 - myRole] == null && slappy.Peers.Where(CanPlay).Take(2).ToList() is [var only])
             partners[1 - myRole] = only.Uid;
         CheckPicks(animation);
         Ui.SectionHeader("Roles");
+        var widest = 0f;
         for (var i = 0; i < animation.Roles.Count; i++)
-            DrawRole(animation, i);
+            widest = Math.Max(widest, ImGui.CalcTextSize(RoleName(animation.Roles[i], i)).X);
+        var room = RoleSliders.NameRoom(widest);
+        for (var row = 0; row < seats.Count; row++)
+            DrawRow(animation, row, room);
         wires.Recheck(animation);
         // Null for a moment, the first time an animation is looked at.
         var plan = Plan(animation);
@@ -96,29 +108,44 @@ internal sealed partial class LibraryWindow
         }
     }
 
-    private void DrawRole(PairAnimation animation, int index)
+    /// <summary>One person: who they are, the slider that gives them their role, and the emote of that role.</summary>
+    private void DrawRow(PairAnimation animation, int row, float room)
     {
-        var role = animation.Roles[index];
-        var scale = Theme.Current.Metrics.Scale;
-        ImGui.PushID(index);
-        var dot = ImGui.GetCursorScreenPos() + new Vector2(6 * scale, ImGui.GetFrameHeight() / 2);
-        ImGui.GetWindowDrawList().AddCircleFilled(dot, 4 * scale, ImGui.GetColorU32(RoleColours[index % RoleColours.Length]));
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 16 * scale);
-        ImGui.AlignTextToFramePadding();
-        ImGui.TextUnformatted(RoleName(role, index));
-        ImGui.SameLine();
-        if (role.Variants.Count > 1)
-            DrawVariant(animation, index);
-        else
-            Ui.Muted(AnimPaths.Label(role.Key));
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 16 * scale);
-        ImGui.SetNextItemWidth(-1);
+        ImGui.PushID(row);
+        var role = seats[row];
+        ImGui.SetNextItemWidth(-room);
         if (inGPose())
-        {
-            DrawPick(index);
-            ImGui.PopID();
+            DrawPick(role);
+        else
+            DrawPartner(role);
+        RoleSliders.Name(RoleName(animation.Roles[role], role), RoleColours[role % RoleColours.Length], room);
+        if (RoleSliders.Draw("##role", seats, row, RoleColours, inGPose() ? picks[role] is CastPick.You : role == myRole, out var to))
+            Seat(row, to);
+        role = seats[row];
+        if (animation.Roles[role].Variants.Count > 1)
+            DrawVariant(animation, role);
+        else
+            Ui.Muted(AnimPaths.Label(animation.Roles[role].Key));
+        ImGui.Spacing();
+        ImGui.PopID();
+    }
+
+    /// <summary>Gives a row another role. Those it passes move over, and everyone's pick goes with them.</summary>
+    private void Seat(int row, int role)
+    {
+        var before = seats.ToArray();
+        if (!seats.Move(row, role))
             return;
-        }
+        myRole = seats[Array.IndexOf(before, myRole)];
+        partners = seats.Carry(before, partners);
+        // Only there in GPose.
+        if (picks.Length > 0)
+            picks = seats.Carry(before, picks);
+    }
+
+    /// <summary>Out of GPose: who takes a role, you or someone connected in Slappy &amp; Grabby.</summary>
+    private void DrawPartner(int index)
+    {
         var partner = index == myRole ? null : slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[index]);
         if (ImGui.BeginCombo("##who", index == myRole ? "You" : partner?.Name ?? "Pick a partner"))
         {
@@ -146,7 +173,6 @@ internal sealed partial class LibraryWindow
                     : slappy.Self == null ? "Slappy & Grabby isn't connected." : "Nobody is connected in Slappy & Grabby.");
             ImGui.EndCombo();
         }
-        ImGui.PopID();
     }
 
     /// <summary>Which of the emotes a role can play on it takes.</summary>
@@ -256,7 +282,7 @@ internal sealed partial class LibraryWindow
         if (inGPose())
         {
             var problem = CastPlan.Problem(picks);
-            if (Ui.PrimaryButton("Play here##gpose", FontAwesomeIcon.Play, complete && !busy && known && problem == null, -1))
+            if (BigButton.Draw("##gpose", "Play here", FontAwesomeIcon.Play, complete && !busy && known && problem == null, -1))
                 note = director.PlayInGPose(placed!, [.. picks], plan) ?? string.Empty;
             Ui.Tooltip(problem ?? "Plays on whoever is picked for each role. Partners Plappy adds stay until you remove them or leave GPose.");
             DrawCast();
@@ -265,7 +291,7 @@ internal sealed partial class LibraryWindow
         {
             var chosen = animation.Roles.Select((_, i) => i == myRole ? null : slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[i])).ToList();
             var ready = complete && animation.Roles.Count > 1 && chosen.Where((_, i) => i != myRole).All(CanPlay);
-            if (Ui.PrimaryButton(animation.Roles.Count > 2 ? "Play with partners##shared" : "Play with partner##shared", FontAwesomeIcon.UserFriends, ready && !busy && known, -1))
+            if (BigButton.Draw("##shared", animation.Roles.Count > 2 ? "Play with partners" : "Play with partner", FontAwesomeIcon.UserFriends, ready && !busy && known, -1))
                 note = director.Invite(placed!, myRole, chosen, plan) ?? string.Empty;
             if (!ready)
                 Ui.Tooltip(!slappy.Ready ? $"Playing with others needs Slappy & Grabby {SlappyLink.Needs} or newer."

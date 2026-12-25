@@ -12,7 +12,7 @@ namespace Plappy.Windows;
 internal sealed partial class LibraryWindow
 {
     // One colour a role, in the wireframes and beside the roles.
-    private static readonly Vector4[] RoleColours =
+    internal static readonly Vector4[] RoleColours =
         [new(.98f, .55f, .66f, 1), new(.48f, .74f, .99f, 1), new(.62f, .87f, .55f, 1), new(.98f, .80f, .45f, 1), new(.78f, .62f, .98f, 1), new(.50f, .88f, .84f, 1)];
 
     private void DrawGrid()

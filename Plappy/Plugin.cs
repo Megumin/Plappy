@@ -10,6 +10,7 @@ using Plappy.Game;
 using Plappy.Library;
 using Plappy.Testing;
 using Plappy.Windows;
+using Plappy.Windows.Fancy;
 
 namespace Plappy;
 
@@ -67,6 +68,7 @@ public sealed class Plugin : IDalamudPlugin
         job = new PictureJob(config, director, wires, player, pictures, store, gui, textures, readback, client, log);
 
         host = new LinkUiHost(pi, log, new LinkUiOptions(Accent, FontAwesomeIcon.UserFriends));
+        Hearts.Load(textures);
         settings = new SettingsWindow(config, Save, mods.Changed, glamourer, slappy, heels,
             new PresetEditor(presets, cast, penumbra, glamourer, sizes, () => objects.LocalPlayer?.Name.TextValue));
         position = new PositionWindow(director);
@@ -108,8 +110,11 @@ public sealed class Plugin : IDalamudPlugin
             }
         }) { HelpMessage = "Open the partner animation library. \"/plappy stop\" ends what plays, \"/plappy move\" moves your character." });
         mods.Changed();
-        if (pi.IsDev)
-            bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client);
+        if (!pi.IsDev)
+            return;
+        var preview = new PreviewWindow();
+        windows.AddWindow(preview);
+        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview) };
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>
@@ -149,6 +154,7 @@ public sealed class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenConfigUi -= settings.Toggle;
         host.Draw -= windows.Draw;
         windows.RemoveAllWindows();
+        Hearts.Dispose();
         job.Dispose();
         director.Stop();
         player.ReleaseAll();

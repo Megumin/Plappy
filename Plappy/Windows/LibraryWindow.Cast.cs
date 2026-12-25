@@ -126,15 +126,16 @@ internal sealed partial class LibraryWindow
         }
         if (ImGui.Selectable("MCDF file…"))
         {
-            var animation = picked;
+            // The file is for this row, wherever its slider is by then.
+            var (animation, row) = (picked, seats.RowAt(role));
             dialogs.OpenFileDialog("Pick an MCDF file", "MCDF files{.mcdf}", (ok, file) =>
             {
                 if (!ok)
                     return;
                 Remember(file);
                 // Another animation may be picked by now, or GPose over.
-                if (picked == animation && role < picks.Length)
-                    Take(role, new CastPick.New(new CastSource(CastKind.Mcdf, File: file)));
+                if (picked == animation && row < seats.Count && seats[row] < picks.Length)
+                    Take(seats[row], new CastPick.New(new CastSource(CastKind.Mcdf, File: file)));
             });
         }
         Ui.Tooltip("A character saved to a file by a sync plugin or a posing plugin.");

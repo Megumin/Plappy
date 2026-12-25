@@ -45,6 +45,8 @@ internal sealed unsafe class BridgeTools : IDisposable
     private readonly ICallGateSubscriber<object> ready;
     private volatile bool disposed;
 
+    public required UiPreview Preview { private get; init; }
+
     public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, Configuration config, Director director, Cast cast, PresetBook presets, LibraryStore library,
         WireMaker wires, PictureJob job, ActorPlayer player, PenumbraLink penumbra, GlamourerLink glamourer, SizesLink sizes, IObjectTable objects, IClientState client)
     {
@@ -62,6 +64,12 @@ internal sealed unsafe class BridgeTools : IDisposable
           { "name": "plappy_state",
             "description": "Plappy's state: version, GPose, your and the target's object index, what plays (active, started, title, status), the partners Plappy added with their stage, problem and note, every character at 200-239 (body, drawn, Penumbra parent, collection and individual assignment, draw offset, position, rotation; parent -2147483648 means Penumbra couldn't say), the partner presets (own, Instant Edit's, and the Penumbra assignments Plappy still has to take back: name, home world, previous collection) and the recent MCDF files.",
             "inputSchema": { "type": "object", "properties": {} } },
+          { "name": "plappy_ui",
+            "description": "A window with Plappy's own widgets and made-up data, safe for screenshots: role sliders, big buttons, a card, hearts and glows. show opens it in front and, with roles, begins again with that many, everyone on their own. hide closes it. burst lets hearts fly once. Every action returns open, seats (the role each row sits on, from 0), position and size (screen pixels when it was last drawn, so ask with state after show).",
+            "writes": { "action": ["show", "hide", "burst"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "show", "hide", "burst"], "description": "Default state." },
+              "roles": { "type": "integer", "description": "show: 2 to 4. Left out, the sliders stay as they are." } } } },
           { "name": "plappy_animations",
             "description": "Animations of Plappy's library by name: id, name, source mod, and each role's name, mod folder and timeline key. The library holds adult mods, so search narrowly.",
             "inputSchema": { "type": "object", "required": ["search"], "properties": {
@@ -121,6 +129,7 @@ internal sealed unsafe class BridgeTools : IDisposable
             return tool switch
             {
                 "plappy_state" => Answer(State),
+                "plappy_ui" => Answer(() => Preview.Run(arguments)),
                 "plappy_animations" => Answer(() => Animations(arguments)),
                 "plappy_gpose" when Text(arguments, "action") == "play" => Play(arguments),
                 "plappy_gpose" => Answer(() => GPose(arguments)),
