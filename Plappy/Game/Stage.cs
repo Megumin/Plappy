@@ -426,8 +426,10 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                 continue;
             person.Wants = wanted;
             bool Missing(KeyValuePair<string, string> pair) => !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value);
-            // A sync plugin that got new data for someone may have made their collection anew: put the files back.
-            var lost = person is { Changed: true, OwnCollection: false } && wanted.Any(Missing);
+            // A sync plugin that got new data for someone may have made their collection anew, and a mod that had the files on by itself may have
+            // been switched off or to another option: put the files back. What plays stays what was started. A sound is no reason to draw
+            // them again, so muting now doesn't count here.
+            var lost = !person.OwnCollection && wanted.Any(pair => !IsSound(pair.Key) && Missing(pair));
             // The mute setting changed: other sounds go on, or the silent one comes off. The game loads a sound as it plays, so no redraw.
             var sounds = person.PutOn is { } put ? !Same(Sounds(wanted), Sounds(put)) : Sounds(wanted).Any(Missing);
             if (!lost && !sounds)
@@ -445,6 +447,9 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                 // They are drawn again with it, and at the end without it.
                 (person.Changed, person.Address) = (true, objects.GetObjectAddress(person.Index));
             }
+            // Someone whose files were there by themselves until now is drawn again at the end, like anyone Plappy put files on.
+            if (lost && !person.Changed)
+                (person.Changed, person.Address) = (true, objects.GetObjectAddress(person.Index));
             log.Debug($"Putting the files back on {person.Name}.");
             if (person.Collection is { } before && before != collection)
                 penumbra.Take(before, Tag(person));
