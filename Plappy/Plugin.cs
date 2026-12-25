@@ -121,6 +121,7 @@ public sealed class Plugin : IDalamudPlugin
 
     private void Tick(IFramework _)
     {
+        director.LookAgain();
         try
         {
             mods.Tick();
@@ -132,6 +133,8 @@ public sealed class Plugin : IDalamudPlugin
         {
             log.Error(e, "Plappy's tick failed.");
         }
+        // The game's own update comes next, then the windows.
+        director.LookAgain();
     }
 
     public void Dispose()

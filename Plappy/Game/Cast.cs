@@ -273,7 +273,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     }
 
     /// <summary>Whether an actor is drawn with the body Glamourer has for them: one from a look put on just now may still be on its way.</summary>
-    public bool Settled(int index) => ActorPlayer.Settled(player.At(index), glamourer.Body(index));
+    public bool Settled(int index) => ActorPlayer.Skeleton(player.At(index)) != null && ActorPlayer.Settled(player.At(index), glamourer.Body(index));
 
     /// <summary>Whether Penumbra takes the actor for itself, and not for another one.</summary>
     private bool Itself(int index) => penumbra.ParentOf(index, int.MinValue) is var parent && (parent == index || parent == -1);

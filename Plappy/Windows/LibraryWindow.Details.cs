@@ -18,6 +18,9 @@ internal sealed partial class LibraryWindow
     // Where each role of the edited one was before.
     private List<int> rolesFrom = [];
     private string modSearch = string.Empty;
+    // By role, the emotes its mod has and the groups that choose its clip: both go through every path of the mod, which takes long in a big one.
+    private readonly Dictionary<int, (ModData Of, List<string> Keys)> roleKeys = [];
+    private readonly Dictionary<int, (ModData Of, string Key, List<ModGroup> Groups)> roleGroups = [];
 
     private void Pick(PairAnimation? animation)
     {
@@ -28,6 +31,8 @@ internal sealed partial class LibraryWindow
         myRole = 0;
         partners = new string?[animation?.Roles.Count ?? 0];
         picks = [];
+        roleKeys.Clear();
+        roleGroups.Clear();
     }
 
     private void StartNew()
@@ -416,8 +421,10 @@ internal sealed partial class LibraryWindow
         if (mod == null)
             return true;
 
-        var keys = mod.Groups.SelectMany(group => group.Kind == GroupKind.Combining ? group.Containers : group.Options).Append(mod.Default).SelectMany(option => option.Files.Keys)
-            .Select(AnimPaths.Parse).OfType<PapPath>().Select(pap => AnimPaths.Family(pap.Key)).Distinct().OrderBy(AnimPaths.Label).ToList();
+        if (!roleKeys.TryGetValue(index, out var emotes) || !ReferenceEquals(emotes.Of, mod))
+            roleKeys[index] = emotes = (mod, mod.Groups.SelectMany(group => group.Kind == GroupKind.Combining ? group.Containers : group.Options).Append(mod.Default).SelectMany(option => option.Files.Keys)
+                .Select(AnimPaths.Parse).OfType<PapPath>().Select(pap => AnimPaths.Family(pap.Key)).Distinct().OrderBy(AnimPaths.Label).ToList());
+        var keys = emotes.Keys;
         if (role.Key.Length == 0 && keys.Count > 0)
             role.Key = keys.Count > index ? keys[index] : keys[0];
         ImGui.SetNextItemWidth(-1);
@@ -433,7 +440,9 @@ internal sealed partial class LibraryWindow
                 }
             ImGui.EndCombo();
         }
-        foreach (var group in OptionPick.GroupsOf(mod, role.Key).Where(group => group.Kind != GroupKind.Combining))
+        if (!roleGroups.TryGetValue(index, out var choosing) || !ReferenceEquals(choosing.Of, mod) || choosing.Key != role.Key)
+            roleGroups[index] = choosing = (mod, role.Key, OptionPick.GroupsOf(mod, role.Key));
+        foreach (var group in choosing.Groups.Where(group => group.Kind != GroupKind.Combining))
         {
             var picks = role.Options.GetValueOrDefault(group.Name);
             // Several are versions of one role: the one whose name fits the body is taken.

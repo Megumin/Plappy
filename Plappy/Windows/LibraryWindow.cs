@@ -43,6 +43,7 @@ internal sealed partial class LibraryWindow : ToolWindow
     private int people;
     private List<PairAnimation> shown = [];
     private (int, LibraryView, string?, string, int) shownFor = (-1, default, null, string.Empty, 0);
+    private (int Revision, bool Any) hidden = (-1, false);
     private string? picked;
     private string newCategory = string.Empty;
     private string? renaming;
@@ -174,7 +175,9 @@ internal sealed partial class LibraryWindow : ToolWindow
         Entry("No category", FontAwesomeIcon.Inbox, LibraryView.Uncategorized);
         Entry("Other animations", FontAwesomeIcon.User, LibraryView.Others);
         Ui.Tooltip("Idles and emotes that don't look like partner animations. Pair two of them yourself with New.");
-        if (view == LibraryView.Hidden || library.View(LibraryView.Hidden, null, string.Empty).Count > 0)
+        if (hidden.Revision != library.Revision)
+            hidden = (library.Revision, library.View(LibraryView.Hidden, null, string.Empty).Count > 0);
+        if (view == LibraryView.Hidden || hidden.Any)
             Entry("Hidden", FontAwesomeIcon.EyeSlash, LibraryView.Hidden);
         ImGui.Spacing();
         Ui.SectionHeader("Categories");

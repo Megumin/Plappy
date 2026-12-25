@@ -24,6 +24,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     // By the actor and the clip's length.
     private readonly Dictionary<(int Index, float Length), ClipPace> paces = [];
     private readonly Dictionary<(string Path, long Size, long Written), List<ClipFacts>> facts = [];
+    private readonly Dictionary<string, (long At, List<ClipFacts> Clips)> recent = [];
 
     public Character* At(int index)
     {
@@ -103,6 +104,19 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         if (facts.Count > 256)
             facts.Clear();
         return facts[key] = Havok.Facts(File.ReadAllBytes(file));
+    }
+
+    /// <summary>The same, as of up to a second ago: every tick is too often to ask the disk whether it changed.</summary>
+    private List<ClipFacts> Recent(string file)
+    {
+        var now = Environment.TickCount64;
+        if (recent.TryGetValue(file, out var known) && now - known.At < 1000)
+            return known.Clips;
+        if (recent.Count > 256)
+            recent.Clear();
+        var clips = Facts(file);
+        recent[file] = (now, clips);
+        return clips;
     }
 
     /// <summary>Seconds the longest clip of a PAP takes; 0 when it can't be read.</summary>
@@ -263,7 +277,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         if (Skeleton(character) == null)
             return false;
         List<ClipFacts> clips;
-        try { clips = Facts(file); }
+        try { clips = Recent(file); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
         var playing = new List<(nint Control, float Length)>();
         for (var buffer = 0; buffer < 2; buffer++)

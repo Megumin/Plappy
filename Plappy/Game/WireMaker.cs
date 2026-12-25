@@ -32,11 +32,11 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
 
     private readonly Dictionary<string, Clip> clips = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (PairAnimation Of, Wire Wire)> made = [];
-    private readonly Dictionary<string, (PairAnimation Of, List<(RoleFiles? Files, string Problem)> Roles)> looked = [];
+    private readonly Dictionary<string, (PairAnimation Of, List<(RoleFiles? Files, string Problem)> Roles, string By)> looked = [];
     private bool lookedNow;
     private Race? body;
     private readonly ConcurrentQueue<(Clip Clip, byte[] Pap)> waiting = new();
-    private readonly Dictionary<ushort, Rig?> skeletons = [];
+    private readonly Dictionary<ushort, Task<Rig?>> skeletons = [];
     private long nextCheck;
 
     /// <summary>A race's skeleton. <paramref name="Shaft"/> says whether it has the bones a DPS is seen by, <paramref name="Own"/> is yours when it is another mod's.</summary>
@@ -53,7 +53,7 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
             if (lookedNow)
                 return null;
             lookedNow = true;
-            looked[animation.Id] = found = (animation, Look(animation));
+            looked[animation.Id] = found = (animation, Look(animation), By(animation));
         }
         var actors = new List<WireActor>();
         var problem = string.Empty;
@@ -98,7 +98,13 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
         if (now < nextCheck || !looked.TryGetValue(animation.Id, out var found))
             return;
         nextCheck = now + 1000;
-        if (!Look(animation).Select(Main).SequenceEqual(found.Roles.Select(Main)))
+        // Looking takes long in a big mod, so only when something it goes by has changed. A role without files may get them any time.
+        var by = By(animation);
+        if (by == found.By && found.Roles.TrueForAll(role => role.Files is { } files && File.Exists(files.Main)))
+            return;
+        if (Look(animation).Select(Main).SequenceEqual(found.Roles.Select(Main)))
+            looked[animation.Id] = found with { By = by };
+        else
             Forget(animation.Id);
 
         static (string?, string?) Main((RoleFiles? Files, string) role) => (role.Files?.Main, role.Files?.Picked);
@@ -107,9 +113,20 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
     /// <summary>Every role's files. Your own body picks the options, as it would when you play it.</summary>
     private List<(RoleFiles? Files, string Problem)> Look(PairAnimation animation)
     {
-        var race = YourBody() ?? Race.Of("c0101")!;
+        var race = Picks();
         return [.. animation.Roles.Select(role => director.FilesFor(role, race, null))];
     }
+
+    /// <summary>What <see cref="Look"/> goes by that can change without a new scan: your body, your collection and what is on there in the roles' mods.</summary>
+    private string By(PairAnimation animation)
+    {
+        var collection = penumbra.CollectionOf(0);
+        return string.Join('\n', animation.Roles.Select(role => role.Mod).Distinct()
+            .Select(mod => collection is { } yours && penumbra.Options(yours, mod) is { } on ? string.Join('\t', on.Select(group => $"{group.Key}\r{string.Join('\r', group.Value)}")) : "off")
+            .Prepend($"{Picks().Code} {collection}"));
+    }
+
+    private Race Picks() => YourBody() ?? Race.Of("c0101")!;
 
     private unsafe Race? YourBody() => ActorPlayer.Body(player.At(0));
 
@@ -180,8 +197,13 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
         var (clip, pap) = next;
         try
         {
-            var race = Havok.PapRace(pap);
-            var rig = Skeleton(race) ?? throw new InvalidDataException("The animation is for a body the game doesn't have.");
+            var reading = Skeleton(Havok.PapRace(pap));
+            if (!reading.IsCompleted)
+            {
+                waiting.Enqueue(next);
+                return;
+            }
+            var rig = reading.GetAwaiter().GetResult() ?? throw new InvalidDataException("The animation is for a body the game doesn't have.");
             if (clip.Made != null && !rig.Shaft)
             {
                 clip.Done = true;
@@ -217,18 +239,21 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
 
     /// <summary>
     /// The skeleton of a race as your mods have it, since animations may move bones only a skeleton mod adds. When yours has no shaft, as when you
-    /// only use the mod for your own body, another mod's that has one: the clips can't say what goes where without it.
+    /// only use the mod for your own body, another mod's that has one: the clips can't say what goes where without it. Read on a task.
     /// </summary>
-    private Rig? Skeleton(ushort race)
+    private Task<Rig?> Skeleton(ushort race)
     {
         if (skeletons.TryGetValue(race, out var known))
             return known;
         var path = AnimPaths.Skeleton($"c{race:D4}");
-        var file = penumbra.ResolvePlayer(path);
-        var yours = (Path.IsPathRooted(file) ? Read(file) : null) ?? data.GetFile(path)?.Data;
-        if (yours == null || HasShaft(yours))
-            return skeletons[race] = yours == null ? null : new Rig(yours, true, null);
-        return skeletons[race] = mods.Skeletons(path).Select(Read).FirstOrDefault(other => other != null && HasShaft(other)) is { } theirs ? new Rig(theirs, true, yours) : new Rig(yours, false, null);
+        var (file, others) = (penumbra.ResolvePlayer(path), mods.Skeletons(path));
+        return skeletons[race] = Task.Run(() =>
+        {
+            var yours = (Path.IsPathRooted(file) ? Read(file) : null) ?? data.GetFile(path)?.Data;
+            if (yours == null || HasShaft(yours))
+                return yours == null ? null : new Rig(yours, true, null);
+            return others.Select(Read).FirstOrDefault(other => other != null && HasShaft(other)) is { } theirs ? new Rig(theirs, true, yours) : new Rig(yours, false, null);
+        });
 
         static bool HasShaft(byte[] sklb) => sklb.AsSpan().IndexOf("iv_ochinko_a"u8) >= 0;
 

@@ -31,6 +31,9 @@ internal static partial class SilentSound
         return bytes;
     });
 
+    // By what is in it: the game keeps a file it has loaded by its name.
+    private static readonly Lazy<string> Name = new(() => "silent-" + Convert.ToHexString(SHA1.HashData(Silence.Value)) + ".scd");
+
     // Asked for again every few seconds while it plays, and a role's files stay the same.
     private static readonly ConditionalWeakTable<RoleFiles, IReadOnlyList<string>> Found = [];
 
@@ -122,12 +125,11 @@ internal static partial class SilentSound
     private static string? Write(string folder)
     {
         var silence = Silence.Value;
-        // Named by what is in it: the game keeps a file it has loaded by its name.
-        var path = Path.Combine(folder, "silent-" + Convert.ToHexString(SHA1.HashData(silence)) + ".scd");
+        var path = Path.Combine(folder, Name.Value);
         var part = path + ".part";
         try
         {
-            if (File.Exists(path) && new FileInfo(path).Length == silence.Length)
+            if (new FileInfo(path) is { Exists: true } there && there.Length == silence.Length)
                 return path;
             Directory.CreateDirectory(folder);
             // Written beside it first: one cut off on the way never takes its place.

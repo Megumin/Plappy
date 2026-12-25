@@ -96,8 +96,9 @@ internal sealed class SlappyLink : IDisposable
             return;
         next = now + 1000;
         Asked++;
-        Ready = Call(version.InvokeFunc, 0) == Version;
-        DpsOn = Call(dpsOn.InvokeFunc, false);
+        // Asked first: without Slappy each call would throw.
+        Ready = version.HasFunction && Call(version.InvokeFunc, 0) == Version;
+        DpsOn = dpsOn.HasFunction && Call(dpsOn.InvokeFunc, false);
         DpsLive = DpsOn && dpsStart.HasFunction;
         Self = null;
         Peers = [];
@@ -122,7 +123,12 @@ internal sealed class SlappyLink : IDisposable
         Call(() => send.InvokeFunc(uids, token, title, packet), "Slappy & Grabby isn't running.") is { Length: > 0 } why ? why : null;
 
     /// <summary>The actors Plappy times and places, so Slappy leaves them alone; asked again while it lasts.</summary>
-    public void Hold(int[] indexes) => Call(() => { hold.InvokeAction(indexes); return true; }, false);
+    public void Hold(int[] indexes)
+    {
+        // Asked every tick while something plays: without Slappy each call would throw.
+        if (hold.HasAction)
+            Call(() => { hold.InvokeAction(indexes); return true; }, false);
+    }
 
     /// <summary>
     /// The same, but Slappy's speed and its climax go on working on them; false when that Slappy is too old for it, and nothing is held. Both are
@@ -201,7 +207,19 @@ internal sealed class HeelsLink(IDalamudPluginInterface pi, ICommandManager comm
 {
     private readonly ICallGateSubscriber<string> you = pi.GetIpcSubscriber<string>("SimpleHeels.GetLocalPlayer");
 
-    public bool Ready => pi.InstalledPlugins.Any(plugin => plugin is { InternalName: "SimpleHeels", IsLoaded: true });
+    private bool ready;
+    private long nextLook;
+
+    /// <summary>Whether Simple Heels is loaded, looked up once a second: Dalamud copies its list of plugins each time.</summary>
+    public bool Ready
+    {
+        get
+        {
+            if (Environment.TickCount64 is var now && now >= nextLook)
+                (ready, nextLook) = (pi.InstalledPlugins.Any(plugin => plugin is { InternalName: "SimpleHeels", IsLoaded: true }), now + 1000);
+            return ready;
+        }
+    }
 
     /// <summary>Whether an offset of Plappy's is on.</summary>
     public bool Set { get; private set; }

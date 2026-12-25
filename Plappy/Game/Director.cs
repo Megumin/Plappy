@@ -73,6 +73,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private long nextCopies;
     // The partners the picture job had added.
     private readonly List<CastActor> pictured = [];
+    // In GPose, your copy there and who else is: the window asks for them several times a frame, and Penumbra is asked each time.
+    private int? yourCopy;
+    private List<(CastPick.Actor Pick, string Name)>? inScene;
     private readonly Invitations invitations = new();
     private long nextCarrier;
     private long nextHeight;
@@ -117,11 +120,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+    /// <summary>Has who is in GPose looked up again: they are the same only until the game's next update.</summary>
+    public void LookAgain() => (yourCopy, inScene) = (null, null);
+
     /// <summary>Your own object index: in GPose, your copy there.</summary>
-    public int YourIndex()
+    public int YourIndex() => client.IsGPosing ? yourCopy ??= YourCopy() : objects.LocalPlayer == null ? -1 : 0;
+
+    private int YourCopy()
     {
-        if (!client.IsGPosing)
-            return objects.LocalPlayer == null ? -1 : 0;
         var name = objects.LocalPlayer?.Name.TextValue;
         var byName = -1;
         for (var index = 200; index < 240; index++)
@@ -246,7 +252,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public bool Holds(CastPick.Actor pick) => pick.Address != 0 && (nint)player.At(pick.Index) == pick.Address;
 
     /// <summary>The adults in GPose who can take part, but for you and Plappy's own partners, by name; those of one name are numbered.</summary>
-    public List<(CastPick.Actor Pick, string Name)> InScene()
+    public List<(CastPick.Actor Pick, string Name)> InScene() => inScene ??= Scene();
+
+    private List<(CastPick.Actor Pick, string Name)> Scene()
     {
         var you = YourIndex();
         var found = new List<(CastPick.Actor, string)>();
@@ -555,7 +563,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         {
             if (casting != null)
                 Gather(casting, now);
-            if (stage != null)
+            // Not in the tick that made it, which has read everyone's files.
+            else if (stage != null)
                 Advance(stage, now);
         }
         catch (Exception e)
