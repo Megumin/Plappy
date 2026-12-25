@@ -16,7 +16,10 @@ internal sealed partial class LibraryWindow
 
     private CastPick DefaultPartner => new CastPick.New(director.Partner);
 
-    /// <summary>Keeps a pick for each role in GPose: at first you and new partners, and a new partner in place of someone who left.</summary>
+    /// <summary>
+    /// Keeps a pick for each role in GPose: at first you and new partners, and a new partner in place of someone who left. The cast stays as
+    /// another animation is picked: who is in the scene is who plays.
+    /// </summary>
     private void CheckPicks(PairAnimation animation)
     {
         if (!inGPose())
@@ -25,7 +28,16 @@ internal sealed partial class LibraryWindow
             return;
         }
         if (picks.Length != animation.Roles.Count)
-            picks = [.. animation.Roles.Select((_, i) => i == myRole ? new CastPick.You() : DefaultPartner)];
+        {
+            var (before, had) = (picks, picks.Any(pick => pick is CastPick.You));
+            picks = [.. animation.Roles.Select((_, i) => i < before.Length ? before[i] : before.Length == 0 && i == myRole ? new CastPick.You() : DefaultPartner)];
+            // With fewer roles than before, you stay in it.
+            if (had && !picks.Any(pick => pick is CastPick.You))
+                picks[^1] = new CastPick.You();
+        }
+        // The rest of the window goes by the role you have.
+        if (Array.FindIndex(picks, pick => pick is CastPick.You) is >= 0 and var mine)
+            myRole = mine;
         for (var i = 0; i < picks.Length; i++)
             if (picks[i] is CastPick.Actor actor && !director.Holds(actor))
                 picks[i] = DefaultPartner;

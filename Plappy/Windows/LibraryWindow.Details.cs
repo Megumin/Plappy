@@ -30,7 +30,6 @@ internal sealed partial class LibraryWindow
         note = string.Empty;
         myRole = 0;
         partners = new string?[animation?.Roles.Count ?? 0];
-        picks = [];
         roleKeys.Clear();
         roleGroups.Clear();
     }

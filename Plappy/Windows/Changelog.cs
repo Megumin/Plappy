@@ -20,6 +20,7 @@ internal static class Changelog
             Highlight("Partners stay in GPose when an animation ends, and the next one uses them again. Remove them in the Partners list under Play here, or leave GPose."),
             Entry("Moving someone with a posing plugin while an animation plays is kept. Moving the first role moves the whole group."),
             Entry("In GPose, Save places keeps where everyone stands with the animation."),
+            Entry("In GPose, the cast stays as you pick another animation."),
             Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),
             Entry("Fixed: Two people on the same Penumbra collection could both play the same role."),
             Entry("Fixed: When a partner left during an animation, someone else who took their place in the game could be redrawn or posed on your screen as it ended."),
