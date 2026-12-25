@@ -10,7 +10,9 @@ namespace Plappy.Game;
 
 /// <summary>
 /// What Plappy asks of Penumbra. Files go on only as temporary mods, which live in Penumbra's memory: the user's collections and mod settings
-/// are never written. Without Penumbra every call answers as if nothing is there. Framework thread only.
+/// are never written. The one thing Penumbra saves is <see cref="Assign"/>: a partner from a preset has its collection as an individual
+/// assignment under its name, which the <see cref="Cast"/> takes back as the partner goes. Without Penumbra every call answers as if nothing is
+/// there. Framework thread only.
 /// </summary>
 internal sealed class PenumbraLink : IDisposable
 {
@@ -26,6 +28,7 @@ internal sealed class PenumbraLink : IDisposable
     private readonly GetModPath modPath;
     private readonly GetCollections collections;
     private readonly GetCollectionForObject collectionForObject;
+    private readonly SetCollectionForObject setCollection;
     private readonly GetCurrentModSettings modSettings;
     private readonly GetAllModSettings allSettings;
     private readonly ResolveGameObjectPath resolve;
@@ -50,6 +53,7 @@ internal sealed class PenumbraLink : IDisposable
         modPath = new GetModPath(pi);
         collections = new GetCollections(pi);
         collectionForObject = new GetCollectionForObject(pi);
+        setCollection = new SetCollectionForObject(pi);
         modSettings = new GetCurrentModSettings(pi);
         allSettings = new GetAllModSettings(pi);
         resolve = new ResolveGameObjectPath(pi);
@@ -64,7 +68,7 @@ internal sealed class PenumbraLink : IDisposable
         manipulations = new GetMetaManipulations(pi);
         setParent = new SetCutsceneParentIndex(pi);
         getParent = new GetCutsceneParentIndex(pi);
-        events.Add(Initialized.Subscriber(pi, () => { Ready = Ask(); LibraryChanged?.Invoke(); }));
+        events.Add(Initialized.Subscriber(pi, () => { Ready = Ask(); Starts++; LibraryChanged?.Invoke(); }));
         events.Add(Disposed.Subscriber(pi, () => Ready = false));
         events.Add(ModAdded.Subscriber(pi, _ => LibraryChanged?.Invoke()));
         events.Add(ModDeleted.Subscriber(pi, _ => LibraryChanged?.Invoke()));
@@ -79,6 +83,9 @@ internal sealed class PenumbraLink : IDisposable
 
     /// <summary>Whether Penumbra runs with the API version this was written for.</summary>
     public bool Ready { get; private set; }
+
+    /// <summary>How often Penumbra has started since: each time its temporary collections and whom it took GPose actors for are gone.</summary>
+    public int Starts { get; private set; }
 
     /// <summary>A mod came, went or moved. Any thread.</summary>
     public event Action? LibraryChanged;
@@ -106,6 +113,21 @@ internal sealed class PenumbraLink : IDisposable
     /// <summary>The collection an actor's files come from.</summary>
     public Guid? CollectionOf(int index) =>
         Call(() => collectionForObject.Invoke(index) is { ObjectValid: true } found ? found.EffectiveCollection.Id : (Guid?)null, null, "read an actor's collection");
+
+    /// <summary>The collection assigned to an actor's name itself (empty for Penumbra's None), null for none of its own; and whether Penumbra could say.</summary>
+    public (bool Known, Guid? Collection) AssignedTo(int index) =>
+        Call(() => collectionForObject.Invoke(index) is { ObjectValid: true } found ? (true, found.IndividualSet ? found.EffectiveCollection.Id : (Guid?)null) : (false, null), (false, null), "read an actor's assignment");
+
+    /// <summary>
+    /// Assigns a collection to an actor's name, or takes the assignment away with null. Penumbra saves it, so whoever does this undoes it. An actor
+    /// Penumbra ties to another (<see cref="ParentOf"/>) would have it assigned to that one. Whether it is so now.
+    /// </summary>
+    public bool Assign(int index, Guid? collection)
+    {
+        var code = PenumbraApiEc.UnknownError;
+        return Did(() => code = setCollection.Invoke(index, collection, true, true).Item1, "assign a collection") &&
+            (code == PenumbraApiEc.Success || AssignedTo(index) is (true, var now) && now == collection);
+    }
 
     /// <summary>The options a collection has on in a mod, by group; null when the mod is off there.</summary>
     public IReadOnlyDictionary<string, List<string>>? Options(Guid collection, string mod) => Call(() =>
@@ -161,8 +183,22 @@ internal sealed class PenumbraLink : IDisposable
         return null;
     }, null, "make a temporary collection");
 
-    /// <summary>The world actor a GPose actor was copied from; -1 for none.</summary>
-    public int ParentOf(int index) => Call(() => getParent.Invoke(index), -1, "read an actor's source");
+    /// <summary>A collection of Plappy's own, in memory only, given to an actor in place of the one it has: these files and Penumbra's other changes.</summary>
+    public Guid? CollectionWith(int index, string name, IReadOnlyDictionary<string, string> files, string changes) => Call(() =>
+    {
+        if (createCollection.Invoke(Identity, name, out var id) != PenumbraApiEc.Success)
+            return (Guid?)null;
+        if ((files.Count == 0 || Fine(addMod.Invoke($"{Identity} files", id, new Dictionary<string, string>(files), string.Empty, Priority - 1))) &&
+            (changes.Length == 0 || Fine(addMod.Invoke($"{Identity} changes", id, [], changes, Priority - 1))) && assignCollection.Invoke(id, index, true) == PenumbraApiEc.Success)
+            return id;
+        deleteCollection.Invoke(id);
+        return null;
+
+        static bool Fine(PenumbraApiEc code) => code is PenumbraApiEc.Success or PenumbraApiEc.NothingChanged;
+    }, null, "make a temporary collection");
+
+    /// <summary>The world actor a GPose actor was copied from; -1 for none, <paramref name="unknown"/> when Penumbra can't say.</summary>
+    public int ParentOf(int index, int unknown = -1) => Call(() => getParent.Invoke(index), unknown, "read an actor's source");
 
     /// <summary>Makes a spawned GPose actor use another actor's collection.</summary>
     public void SetParent(int index, int parent) => Did(() => setParent.Invoke(index, parent), "tie an actor to its source");

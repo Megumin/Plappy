@@ -13,6 +13,19 @@ internal static class Changelog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        new("1.1.0",
+        [
+            Highlight("In GPose, pick who plays each role: you, anyone in the scene, or a partner Plappy adds. You don't have to take a role yourself."),
+            Highlight("New partners in GPose: a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Set up presets in the settings. Presets from Instant Edit are listed too."),
+            Highlight("Partners stay in GPose when an animation ends, and the next one uses them again. Remove them in the Partners list under Play here, or leave GPose."),
+            Entry("Moving someone with a posing plugin while an animation plays is kept. Moving the first role moves the whole group."),
+            Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),
+            Entry("Fixed: Two people on the same Penumbra collection could both play the same role."),
+            Entry("Fixed: When an animation couldn't play on your side, for example without a skeleton mod it needs, you weren't told why."),
+            Entry("Fixed: A repeating animation could drift apart between you and your partner over a long time."),
+            Entry("Fixed: Opening GPose during an animation with a DPS could restart it on your GPose copies."),
+            Entry("Fixed: A changed client of someone you play with could swap the running animation for another one without you being asked again."),
+        ]),
         new("1.0.2",
         [
             Highlight("A new All animations view lists every animation in one place. Search switches to it and also finds animations by their Penumbra folder, the mod's folder and the names of its options."),

@@ -5,6 +5,7 @@ using Dalamud.Plugin;
 using Dalamud.Plugin.Ipc;
 using Dalamud.Plugin.Ipc.Exceptions;
 using Dalamud.Plugin.Services;
+using Newtonsoft.Json.Linq;
 using Plappy.Sync;
 
 namespace Plappy.Game;
@@ -79,6 +80,9 @@ internal sealed class SlappyLink : IDisposable
 
     public IReadOnlyList<Peer> Peers { get; private set; } = [];
 
+    /// <summary>How often Slappy was asked for <see cref="Peers"/>: they are up to a second old.</summary>
+    public int Asked { get; private set; }
+
     /// <summary>From whom, the token, what (<c>data</c>, <c>declined</c> or <c>gone</c>), the packet, and their clock when it was sent (Unix ms).</summary>
     public event Action<string, int, string, string, long>? Received;
 
@@ -88,6 +92,7 @@ internal sealed class SlappyLink : IDisposable
         if (now < next)
             return;
         next = now + 1000;
+        Asked++;
         Ready = Call(version.InvokeFunc, 0) == Version;
         DpsOn = Call(dpsOn.InvokeFunc, false);
         DpsLive = DpsOn && dpsStart.HasFunction;
@@ -225,7 +230,7 @@ internal sealed class HeelsLink(IDalamudPluginInterface pi, ICommandManager comm
     }
 }
 
-/// <summary>Glamourer's designs, for the partner Plappy spawns in GPose.</summary>
+/// <summary>Glamourer's designs and looks, for the partners Plappy adds in GPose.</summary>
 internal sealed class GlamourerLink(IDalamudPluginInterface pi, IPluginLog log)
 {
     private const int ApiMajor = 1, Success = 0, NothingDone = 1;
@@ -239,6 +244,7 @@ internal sealed class GlamourerLink(IDalamudPluginInterface pi, IPluginLog log)
     private readonly ICallGateSubscriber<int, uint, (int, string?)> state = pi.GetIpcSubscriber<int, uint, (int, string?)>("Glamourer.GetStateBase64");
     private readonly ICallGateSubscriber<object, int, uint, ulong, int> put = pi.GetIpcSubscriber<object, int, uint, ulong, int>("Glamourer.ApplyState");
     private readonly ICallGateSubscriber<string, ushort, uint, int> forget = pi.GetIpcSubscriber<string, ushort, uint, int>("Glamourer.DeletePlayerState");
+    private readonly ICallGateSubscriber<int, uint, (int, JObject?)> read = pi.GetIpcSubscriber<int, uint, (int, JObject?)>("Glamourer.GetState");
 
     public bool Ready
     {
@@ -273,7 +279,26 @@ internal sealed class GlamourerLink(IDalamudPluginInterface pi, IPluginLog log)
         return found is { Length: > 0 } ? found : null;
     }
 
-    public void Put(int index, string look) => Try(() => put.InvokeFunc(look, index, 0, Flags), "apply a Glamourer state");
+    public bool Put(int index, string look) => Try(() => put.InvokeFunc(look, index, 0, Flags), "apply a Glamourer state") is Success or NothingDone;
+
+    /// <summary>
+    /// The race, sex and body type Glamourer has an actor drawn with; null when it doesn't know them, or they aren't human. The game's own record
+    /// of the actor doesn't show these: Glamourer changes only what is drawn.
+    /// </summary>
+    public (byte Race, byte Sex, byte Body)? Body(int index)
+    {
+        JObject? found = null;
+        var code = Try(() =>
+        {
+            (var answer, found) = read.InvokeFunc(index, 0);
+            return answer;
+        }, "read a Glamourer state");
+        if (code != Success || found?["Customize"] is not JObject look)
+            return null;
+        return Part("Race") is { } race && Part("Gender") is { } sex && Part("BodyType") is { } body ? (race, sex, body) : null;
+
+        byte? Part(string name) => look[name]?["Value"] is { Type: JTokenType.Integer } value ? (byte)(int)value : null;
+    }
 
     /// <summary>Drops what Glamourer keeps for a name, which it would put on the next actor called that.</summary>
     public void Forget(string name) => Try(() => forget.InvokeFunc(name, AnyWorld, 0), "drop a Glamourer state");
@@ -289,16 +314,25 @@ internal sealed class GlamourerLink(IDalamudPluginInterface pi, IPluginLog log)
     }
 }
 
-/// <summary>Customize+'s profiles, for a spawned partner: read from whoever they are copied from, and put on them as one it never saves.</summary>
+/// <summary>Customize+'s profiles, for a spawned partner: read from the list or whoever they are copied from, and put on them as one it never saves.</summary>
 internal sealed class SizesLink(IDalamudPluginInterface pi, IPluginLog log)
 {
     private readonly ICallGateSubscriber<ushort, (int, Guid?)> active = pi.GetIpcSubscriber<ushort, (int, Guid?)>("CustomizePlus.Profile.GetActiveProfileIdOnCharacter");
+    private readonly ICallGateSubscriber<IList<(Guid, string, string, List<(string, ushort, byte, ushort)>, int, bool)>> list =
+        pi.GetIpcSubscriber<IList<(Guid, string, string, List<(string, ushort, byte, ushort)>, int, bool)>>("CustomizePlus.Profile.GetList");
     private readonly ICallGateSubscriber<Guid, (int, string?)> read = pi.GetIpcSubscriber<Guid, (int, string?)>("CustomizePlus.Profile.GetByUniqueId");
     private readonly ICallGateSubscriber<ushort, string, (int, Guid?)> put = pi.GetIpcSubscriber<ushort, string, (int, Guid?)>("CustomizePlus.Profile.SetTemporaryProfileOnCharacter");
     private readonly ICallGateSubscriber<Guid, int> delete = pi.GetIpcSubscriber<Guid, int>("CustomizePlus.Profile.DeleteTemporaryProfileByUniqueId");
 
+    /// <summary>The user's profiles, by name.</summary>
+    public List<(Guid Id, string Name)> Profiles() =>
+        Call(() => list.InvokeFunc().Select(profile => (profile.Item1, profile.Item2)).OrderBy(profile => profile.Item2, StringComparer.OrdinalIgnoreCase).ToList(), []);
+
     /// <summary>The profile on an actor; null for none.</summary>
-    public string? Read(int index) => Call(() => active.InvokeFunc((ushort)index) is (0, { } id) && read.InvokeFunc(id) is (0, { Length: > 0 } profile) ? profile : null, null);
+    public string? Read(int index) => Call(() => active.InvokeFunc((ushort)index) is (0, { } id) ? Read(id) : null, null);
+
+    /// <summary>One of the user's profiles; null when it is gone.</summary>
+    public string? Read(Guid profile) => Call(() => read.InvokeFunc(profile) is (0, { Length: > 0 } found) ? found : null, null);
 
     public Guid? Put(int index, string profile) => Call(() => put.InvokeFunc((ushort)index, profile) is (0, var id) ? id : null, null);
 

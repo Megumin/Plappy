@@ -9,7 +9,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Object;
 namespace Plappy.Game;
 
 /// <summary>
-/// Partners made up in GPose: copies of a character that only this client has, deleted again when the animation ends. Lifted from Instant
+/// Partners made up in GPose: copies of a character that only this client has, for the <see cref="Cast"/> to dress and delete. Lifted from Instant
 /// Pose's spawner (after Brio's <c>ActorSpawnService</c>, GPL-3.0), with Brio's guard over the game's height update, which would otherwise crash
 /// on such a copy when GPose began in water. Framework thread only, but for the guard.
 /// </summary>
@@ -56,6 +56,8 @@ internal sealed unsafe class PartnerSpawner : IDisposable
         if (slot == NoSlot || manager->GetObjectByIndex((ushort)slot) is var made && made == null)
             return -1;
         var spawn = new Spawn((ushort)slot, made->ObjectIndex, (nint)made);
+        // One that went by itself may have left its slot to this one.
+        spawns.RemoveAll(gone => gone.Slot == spawn.Slot);
         spawns.Add(spawn);
         live = true;
         try
@@ -80,15 +82,15 @@ internal sealed unsafe class PartnerSpawner : IDisposable
         }
     }
 
-    /// <summary>Draws a spawn once the game has it ready; whether it is drawn.</summary>
-    public bool Draw(int index)
+    /// <summary>Draws a spawn once the game has it ready, or in any case when it is <paramref name="late"/>; whether it is drawn.</summary>
+    public bool Draw(int index, bool late)
     {
         var character = At(index);
         if (character == null)
             return false;
         if (character->GameObject.DrawObject != null)
             return true;
-        if (character->GameObject.IsReadyToDraw())
+        if (late || character->GameObject.IsReadyToDraw())
             character->GameObject.EnableDraw();
         return false;
     }
@@ -110,13 +112,43 @@ internal sealed unsafe class PartnerSpawner : IDisposable
         character->GameObject.DrawObject->Object.Rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw);
     }
 
+    /// <summary>
+    /// Takes off the draw offset that Simple Heels copies onto a spawn in the frame after it was made, and draws it where it stands; whether it is
+    /// drawn. Written directly: through the game's own call Simple Heels would keep it as the actor's.
+    /// </summary>
+    public bool Ground(int index)
+    {
+        var character = At(index);
+        if (character == null || character->GameObject.DrawObject == null)
+            return false;
+        character->GameObject.DrawOffset = default;
+        character->GameObject.DrawObject->Object.Position = character->GameObject.Position;
+        return true;
+    }
+
+    /// <summary>Makes a spawn pass for someone else: Penumbra knows a character by its name and home world.</summary>
+    public void Rename(int index, string name, ushort world)
+    {
+        var character = At(index);
+        if (character == null)
+            return;
+        character->GameObject.SetName(name);
+        character->HomeWorld = world;
+    }
+
     public Character* At(int index) => spawns.Find(spawn => spawn.Index == index) is { } spawn ? Held(spawn) : null;
 
-    public void Clear()
+    /// <summary>Deletes a spawn; one that went by itself is only forgotten.</summary>
+    public void Remove(int index)
+    {
+        if (spawns.Find(spawn => spawn.Index == index) is { } spawn)
+            Remove(spawn);
+    }
+
+    private void Clear()
     {
         foreach (var spawn in spawns.ToArray())
             Remove(spawn);
-        live = false;
     }
 
     private void Remove(Spawn spawn)
@@ -134,6 +166,11 @@ internal sealed unsafe class PartnerSpawner : IDisposable
         catch (Exception e)
         {
             log.Warning(e, "A spawned partner couldn't be deleted.");
+        }
+        finally
+        {
+            // Only now: the guard still counts while the game deletes it.
+            live = spawns.Count > 0;
         }
     }
 

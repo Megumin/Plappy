@@ -46,6 +46,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The Glamourer design a spawned partner wears; empty for the look they were copied with.</summary>
     public Guid Design { get; set; }
 
+    /// <summary>The MCDF files last picked for a partner in GPose (<see cref="Library.RecentFiles"/>).</summary>
+    public List<string> RecentMcdf { get; set; } = [];
+
     /// <summary>Where in the clip a picture is taken, from 0 to 1.</summary>
     public float PictureAt { get; set; } = .35f;
 

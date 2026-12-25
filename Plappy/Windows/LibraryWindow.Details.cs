@@ -27,6 +27,7 @@ internal sealed partial class LibraryWindow
         note = string.Empty;
         myRole = 0;
         partners = new string?[animation?.Roles.Count ?? 0];
+        picks = [];
     }
 
     private void StartNew()
@@ -62,6 +63,7 @@ internal sealed partial class LibraryWindow
         // With one person who can take part there is nothing to choose, also when they come after the animation was picked.
         if (partners.Length == 2 && partners[1 - myRole] == null && slappy.Peers.Where(CanPlay).Take(2).ToList() is [var only])
             partners[1 - myRole] = only.Uid;
+        CheckPicks(animation);
         Ui.SectionHeader("Roles");
         for (var i = 0; i < animation.Roles.Count; i++)
             DrawRole(animation, i);
@@ -105,6 +107,12 @@ internal sealed partial class LibraryWindow
             Ui.Muted(AnimPaths.Label(role.Key));
         ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 16 * scale);
         ImGui.SetNextItemWidth(-1);
+        if (inGPose())
+        {
+            DrawPick(index);
+            ImGui.PopID();
+            return;
+        }
         var partner = index == myRole ? null : slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[index]);
         if (ImGui.BeginCombo("##who", index == myRole ? "You" : partner?.Name ?? "Pick a partner"))
         {
@@ -175,7 +183,8 @@ internal sealed partial class LibraryWindow
 
     /// <summary>What its clips look like, on the bodies of those who will play it as far as they are known; null while the clips are being read.</summary>
     private List<DpsLink>? Guess(PairAnimation animation) => wires.Get(animation) is { } wire
-        ? [.. DpsGuess.OnBodies(wire.Dps, role => director.BodyFor(role == myRole, slappy.Peers.FirstOrDefault(peer => peer.Uid == partners.ElementAtOrDefault(role))) is not { Female: false })] : null;
+        ? [.. DpsGuess.OnBodies(wire.Dps, role => (picks.ElementAtOrDefault(role) is { } pick ? director.BodyFor(pick)
+            : director.BodyFor(role == myRole, slappy.Peers.FirstOrDefault(peer => peer.Uid == partners.ElementAtOrDefault(role)))) is not { Female: false })] : null;
 
     /// <summary>Who Plappy turned round, so nobody wonders why they face another way than the mod's own page shows.</summary>
     private void DrawFacing(PairAnimation animation)
@@ -240,9 +249,11 @@ internal sealed partial class LibraryWindow
         var known = plan != null && placed != null;
         if (inGPose())
         {
-            if (Ui.PrimaryButton("Play here##gpose", FontAwesomeIcon.Play, complete && !busy && known, -1))
-                note = director.PlayInGPose(placed!, myRole, plan) ?? string.Empty;
-            Ui.Tooltip("Plays on your character and a partner Plappy adds to GPose. The settings choose who the partner looks like.");
+            var problem = CastPlan.Problem(picks);
+            if (Ui.PrimaryButton("Play here##gpose", FontAwesomeIcon.Play, complete && !busy && known && problem == null, -1))
+                note = director.PlayInGPose(placed!, [.. picks], plan) ?? string.Empty;
+            Ui.Tooltip(problem ?? "Plays on whoever is picked for each role. Partners Plappy adds stay until you remove them or leave GPose.");
+            DrawCast();
         }
         else
         {

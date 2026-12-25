@@ -22,13 +22,15 @@ internal sealed partial class LibraryWindow : ToolWindow
     private readonly LibraryStore library;
     private readonly ModLibrary mods;
     private readonly Director director;
+    private readonly Cast cast;
+    private readonly PresetBook presets;
     private readonly SlappyLink slappy;
     private readonly PenumbraLink penumbra;
     private readonly WireMaker wires;
     private readonly Pictures pictures;
     private readonly PictureJob job;
     private readonly Func<bool> inGPose;
-    private readonly Action openPosition;
+    private readonly Action openPosition, openSettings;
     private readonly FileDialogManager dialogs = new();
 
     private LibraryView view = LibraryView.Pairs;
@@ -47,11 +49,17 @@ internal sealed partial class LibraryWindow : ToolWindow
     private string renameTo = string.Empty;
     private string note = string.Empty;
 
-    public LibraryWindow(Configuration config, Action saveConfig, SettingsWindow settings, PositionWindow position, ChangelogWindow changelog, LibraryStore library, ModLibrary mods, Director director,
+    public LibraryWindow(Configuration config, Action saveConfig, SettingsWindow settings, PositionWindow position, ChangelogWindow changelog, LibraryStore library, ModLibrary mods, Director director, Cast cast, PresetBook presets,
         SlappyLink slappy, PenumbraLink penumbra, WireMaker wires, Pictures pictures, PictureJob job, Func<bool> inGPose, IPluginLog log) : base("Plappy###plappy-library")
     {
         (this.config, this.saveConfig, this.library, this.mods, this.director, this.slappy, this.penumbra) = (config, saveConfig, library, mods, director, slappy, penumbra);
         (this.wires, this.pictures, this.job, this.inGPose, openPosition) = (wires, pictures, job, inGPose, position.Toggle);
+        (this.cast, this.presets) = (cast, presets);
+        openSettings = () =>
+        {
+            settings.IsOpen = true;
+            settings.BringToFront();
+        };
         Size = new Vector2(980, 620);
         SizeCondition = ImGuiCond.FirstUseEver;
         // The same four in the same order as in the author's other plugins.

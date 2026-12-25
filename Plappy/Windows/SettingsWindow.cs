@@ -12,17 +12,23 @@ internal sealed class SettingsWindow : ToolWindow
     private readonly GlamourerLink glamourer;
     private readonly SlappyLink slappy;
     private readonly HeelsLink heels;
+    private readonly PresetEditor presets;
     private List<(Guid Id, string Name)> designs = [];
     private string search = string.Empty;
 
-    public SettingsWindow(Configuration config, Action save, Action rescan, GlamourerLink glamourer, SlappyLink slappy, HeelsLink heels) : base("Plappy settings###plappy-settings")
+    public SettingsWindow(Configuration config, Action save, Action rescan, GlamourerLink glamourer, SlappyLink slappy, HeelsLink heels, PresetEditor presets)
+        : base("Plappy settings###plappy-settings")
     {
-        (this.config, this.save, this.rescan, this.glamourer, this.slappy, this.heels) = (config, save, rescan, glamourer, slappy, heels);
+        (this.config, this.save, this.rescan, this.glamourer, this.slappy, this.heels, this.presets) = (config, save, rescan, glamourer, slappy, heels, presets);
         Size = new Vector2(440, 440);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
-    public override void OnOpen() => designs = glamourer.Designs();
+    public override void OnOpen()
+    {
+        designs = glamourer.Designs();
+        presets.Refresh();
+    }
 
     protected override void DrawContent()
     {
@@ -77,7 +83,7 @@ internal sealed class SettingsWindow : ToolWindow
             config.Partner = (PartnerSource)source;
             save();
         }
-        Ui.Label("Glamourer design", "A design the added partner wears over that.");
+        Ui.Label("Design", "A Glamourer design the added partner wears over that.");
         ImGui.SetNextItemWidth(-1);
         var design = designs.Find(each => each.Id == config.Design).Name;
         if (ImGui.BeginCombo("##design", config.Design == Guid.Empty ? "None" : design ?? "A design that is gone"))
@@ -90,6 +96,9 @@ internal sealed class SettingsWindow : ToolWindow
                     SetDesign(each.Id);
             ImGui.EndCombo();
         }
+
+        ImGui.Spacing();
+        presets.Draw();
     }
 
     private void SetDesign(Guid design)

@@ -18,12 +18,13 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 | [Penumbra](https://github.com/xivdev/Penumbra) | Required: your animation mods |
 | [Slappy & Grabby](https://github.com/CandyAppleUwU/SlappyGrabby) 0.1.1874 or newer | Playing with others (you both need it), and DPS |
 | Simple Heels | Lining up so that everyone sees it, and moving yourself |
+| Glamourer, Customize+ | The looks of partners in GPose |
 
 ## Features
 
 - **Library:** moving previews, favorites, categories and search. Plappy guesses which files belong together; what it gets wrong you can set by hand.
 - **With others:** pick an animation and the roles, and it starts for everyone at the same moment.
-- **In GPose:** **Play here** adds the partners for you.
+- **In GPose:** pick who plays each role: you, anyone in the scene, or a partner Plappy adds. A new partner is a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Partners stay until you remove them or leave GPose.
 - **DPS:** an animation can start Slappy & Grabby's DPS and end it when it ends. Plappy picks who gives and who receives, or you set it under **Edit roles**.
 - **Position:** move and turn your character with a gizmo, and save the spot with the animation.
 

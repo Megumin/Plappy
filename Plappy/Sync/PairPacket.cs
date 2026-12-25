@@ -100,13 +100,14 @@ internal static partial class PairPacket
     // Letters as they are: escaped, a Japanese name takes six times its length, and three people's don't fit.
     private static readonly JsonSerializerOptions Plain = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    [GeneratedRegex(@"^((emote|emote_sp)/[a-z0-9_]{1,40}|resident/idle)$")]
+    // Ended with \z: $ would let a line break through.
+    [GeneratedRegex(@"^((emote|emote_sp)/[a-z0-9_]{1,40}|resident/idle)\z")]
     private static partial Regex SafeKey();
 
-    [GeneratedRegex("^[0-9A-F]{40}$")]
+    [GeneratedRegex(@"^[0-9A-F]{40}\z")]
     private static partial Regex Sha1();
 
-    [GeneratedRegex("^[0-9a-f]{8}$")]
+    [GeneratedRegex(@"^[0-9a-f]{8}\z")]
     private static partial Regex SessionId();
 
     /// <summary>Names of signs that are written escaped after all (emoji) are cut shorter when it wouldn't fit.</summary>

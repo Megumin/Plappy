@@ -8,6 +8,7 @@ using Dalamud.Plugin.Services;
 using LinkUi;
 using Plappy.Game;
 using Plappy.Library;
+using Plappy.Testing;
 using Plappy.Windows;
 
 namespace Plappy;
@@ -28,7 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly ModLibrary mods;
     private readonly SlappyLink slappy;
     private readonly ActorPlayer player;
-    private readonly PartnerSpawner spawner;
+    private readonly Cast cast;
     private readonly Director director;
     private readonly WireMaker wires;
     private readonly Pictures pictures;
@@ -36,6 +37,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly LibraryWindow library;
     private readonly SettingsWindow settings;
     private readonly PositionWindow position;
+    private readonly BridgeTools? bridge;
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IClientState client, IObjectTable objects, IDataManager data, IGameInteropProvider interop,
         ITargetManager targets, IGamepadState gamepad, ITextureProvider textures, ITextureReadbackProvider readback, IGameGui gui,
@@ -56,18 +58,20 @@ public sealed class Plugin : IDalamudPlugin
         var heels = new HeelsLink(pi, commands);
         var glamourer = new GlamourerLink(pi, log);
         player = new ActorPlayer(objects, log);
-        spawner = new PartnerSpawner(client, interop, log);
-        var looks = new PartnerLook(config, penumbra, mods, glamourer, new SizesLink(pi, log));
-        director = new Director(config, store, book, penumbra, mods, slappy, heels, looks, player, spawner, new GroundSit(book, penumbra, data, log), new MoveKeys(gamepad), objects, client, conditions, targets, log);
+        var presets = new PresetBook(Path.Combine(folder, "partner-presets.json"), Path.Combine(folder, "..", "InstantEdit", "partner-presets.json"));
+        var sizes = new SizesLink(pi, log);
+        cast = new Cast(config, presets, new PartnerSpawner(client, interop, log), penumbra, mods, glamourer, sizes, player, objects, client, log);
+        director = new Director(config, store, book, penumbra, mods, slappy, heels, cast, player, new GroundSit(book, penumbra, data, log), new MoveKeys(gamepad), objects, client, conditions, targets, log);
         wires = new WireMaker(Path.Combine(folder, "wireframes"), director, penumbra, mods, data, player, log);
         pictures = new Pictures(Path.Combine(folder, "pictures"), textures);
         job = new PictureJob(config, director, wires, player, pictures, store, gui, textures, readback, client, log);
 
         host = new LinkUiHost(pi, log, new LinkUiOptions(Accent, FontAwesomeIcon.UserFriends));
-        settings = new SettingsWindow(config, Save, mods.Changed, glamourer, slappy, heels);
+        settings = new SettingsWindow(config, Save, mods.Changed, glamourer, slappy, heels,
+            new PresetEditor(presets, cast, penumbra, glamourer, sizes, () => objects.LocalPlayer?.Name.TextValue));
         position = new PositionWindow(director);
         var changelog = new ChangelogWindow();
-        library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, slappy, penumbra, wires, pictures, job, () => client.IsGPosing, log);
+        library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, cast, presets, slappy, penumbra, wires, pictures, job, () => client.IsGPosing, log);
         windows.AddWindow(library);
         windows.AddWindow(settings);
         windows.AddWindow(position);
@@ -104,6 +108,8 @@ public sealed class Plugin : IDalamudPlugin
             }
         }) { HelpMessage = "Open the partner animation library. \"/plappy stop\" ends what plays, \"/plappy move\" moves your character." });
         mods.Changed();
+        if (pi.IsDev)
+            bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client);
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>
@@ -130,6 +136,7 @@ public sealed class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        bridge?.Dispose();
         commands.RemoveHandler(Command);
         framework.Update -= Tick;
         slappy.Received -= director.Receive;
@@ -142,7 +149,7 @@ public sealed class Plugin : IDalamudPlugin
         job.Dispose();
         director.Stop();
         player.ReleaseAll();
-        spawner.Dispose();
+        cast.Dispose();
         slappy.Dispose();
         mods.Dispose();
         wires.Dispose();

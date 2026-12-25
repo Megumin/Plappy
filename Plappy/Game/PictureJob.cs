@@ -131,7 +131,7 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
                     Skip("its files couldn't be read");
                 return;
             }
-            if (director.PlayInGPose(placed, 0, null) is { } why)
+            if (director.PlayForPicture(placed, 0, null) is { } why)
             {
                 Skip(why);
                 return;
@@ -247,6 +247,7 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         (cancel, shot, playing) = (null, null, false);
         Running = false;
         director.Stop();
+        director.RemovePictured();
         HideUi(false);
         Message = $"{why}{Made} of {Total} pictures taken.";
     }

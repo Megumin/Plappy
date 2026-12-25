@@ -1,0 +1,606 @@
+using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using Plappy.Library;
+
+namespace Plappy.Game;
+
+internal enum CastStage
+{
+    /// <summary>Their MCDF is being read; there is no actor yet.</summary>
+    Reading,
+
+    /// <summary>Made, and not drawn yet.</summary>
+    Waiting,
+
+    /// <summary>Being drawn; their look goes on next.</summary>
+    Drawn,
+
+    /// <summary>Their look is on, and they may be drawn again with it.</summary>
+    Look,
+    Ready,
+    Failed,
+}
+
+/// <summary>A partner Plappy added to GPose.</summary>
+internal class CastActor(int id, CastSource source, string name, string label)
+{
+    public int Id { get; } = id;
+
+    public CastSource Source { get; } = source;
+
+    /// <summary>The name the actor has in the game, by which the other plugins know it.</summary>
+    public string Name { get; } = name;
+
+    /// <summary>What the user reads.</summary>
+    public string Label { get; } = label;
+
+    /// <summary>The object index; -1 while there is no actor yet.</summary>
+    public int Index { get; set; } = -1;
+
+    public nint Address { get; set; }
+
+    public CastStage Stage { get; set; }
+
+    /// <summary>Why they failed, or null.</summary>
+    public string? Problem { get; set; }
+
+    /// <summary>What of their look didn't go on, which is no failure; null when all of it did.</summary>
+    public string? Note { get; set; }
+
+    /// <summary>Whether Plappy took them out because it was asked to; false for one that failed or went by itself.</summary>
+    public bool Removed { get; set; }
+}
+
+/// <summary>
+/// The partners Plappy added to GPose, for as long as it lasts: copies of someone there, the user's presets, and MCDF files. Each is made, drawn
+/// and dressed a few steps a tick, and what was put on it is remembered for it alone, to be taken back as it goes. A copy stays tied to who it was
+/// copied from: Penumbra, Glamourer and Customize+ take it for them, so it looks the same at no cost, until it needs something of its own. The
+/// preset part is Instant Edit's <c>PartnerService</c>, the MCDF part Instant Pose's <c>ActorSpawns</c>. Framework thread only.
+/// </summary>
+internal sealed unsafe class Cast(Configuration config, PresetBook presets, PartnerSpawner spawner, PenumbraLink penumbra, ModLibrary mods, GlamourerLink glamourer, SizesLink sizes,
+    ActorPlayer player, IObjectTable objects, IClientState client, IPluginLog log) : IDisposable
+{
+    private sealed class Member(int id, CastSource source, string name, string label) : CastActor(id, source, name, label)
+    {
+        // The actor it is a copy of, or that a preset or an MCDF is made from.
+        public (int Index, nint Address) Original;
+        // For a copy: a design to wear, or none.
+        public Guid Design;
+        public Task<Dictionary<string, string>>? Wardrobe;
+        public PartnerPreset? Preset;
+        // When the MCDF was last saved.
+        public DateTime Saved;
+        public CancellationTokenSource? Reading;
+        public Task<(McdfLoad? Load, string? Problem)>? File;
+        public McdfHeader? Header;
+
+        // What was put where, to be taken off again.
+        public Guid? Collection;
+        public bool Assigned;
+        // The home world it was assigned under.
+        public ushort World;
+        public Guid? Profile;
+        public bool Looked;
+
+        // Since the stage began, by the first tick that saw it.
+        public long Since;
+        public int Frames;
+        public bool Redraws, Redrawn, Gone, Grounded;
+        public readonly List<string> Missing = [];
+
+        public bool Copies => Source.Kind is CastKind.You or CastKind.Target;
+    }
+
+    // Penumbra lists the files of a collection it just began to use in its next update; an actor drawn before that shows the game's own.
+    private const int CollectionFrames = 2;
+    // Glamourer and Customize+ need a moment before a redraw they ask for shows.
+    private const int LookFrames = 6;
+    // A redraw takes the body away within this; a body still there after it wasn't redrawn.
+    private const long RedrawTime = 700;
+    /// <summary>How long a body other than the one Glamourer names is waited out.</summary>
+    public const long BodyWait = 3000;
+    private const long DrawWait = 1000, DrawLimit = 10_000, LookLimit = 15_000, WardrobeLimit = 30_000, ReadLimit = 180_000;
+    private const int FirstGPose = 200, GPoseActors = 40;
+
+    // Names the game would allow a player (two letters at least in each): Glamourer knows nobody by another.
+    private static readonly string[] Names = ["Plappy One", "Plappy Two", "Plappy Three", "Plappy Four", "Plappy Five"];
+    private static readonly McdfFolders Folders = McdfProcessFolders.Own(McdfProcessFolders.Parent);
+
+    private readonly List<Member> members = [];
+    private readonly AssignmentBook assignments = new(presets.Store);
+    // Penumbra's start that everything here was made in.
+    private int starts = penumbra.Starts;
+    // What earlier runs left goes first, off this thread; no file is read before.
+    private readonly Task cleaning = Task.Run(() =>
+    {
+        foreach (var problem in McdfProcessFolders.ClearLeft(McdfProcessFolders.Parent, Folders, McdfProcessFolders.Running))
+            log.Debug($"An old MCDF folder couldn't be deleted: {problem}");
+    });
+    private Task dropping = Task.CompletedTask;
+    private int lastId;
+
+    /// <summary>Why no partner can be added now, or null.</summary>
+    public string? Problem => spawner.Problem;
+
+    /// <summary>In the order they were added, the failed ones too until they are removed.</summary>
+    public IReadOnlyList<CastActor> Actors => members;
+
+    /// <summary>The partner at an object index; null for any other actor.</summary>
+    public CastActor? Of(int index) => At(index);
+
+    private Member? At(int index) => index < 0 ? null : members.Find(member => member.Index == index && spawner.At(index) is var actor && actor != null && (nint)actor == member.Address);
+
+    /// <summary>
+    /// The actor a new partner is made from: <paramref name="you"/>, or for a copy of your target that one (its GPose copy), and you without
+    /// one. A partner of Plappy's own that was copied from someone stands for them.
+    /// </summary>
+    public int From(CastSource source, int you, int target) =>
+        source.Kind != CastKind.Target || target < 0 ? you : At(target) is { Copies: true } copy && Holds(copy.Original) ? copy.Original.Index : target;
+
+    /// <summary>
+    /// Whether a partner is what its source gives now. A copy of an earlier target, or with a design the settings don't name any more, isn't; nor
+    /// is one from a preset or an MCDF that was changed since.
+    /// </summary>
+    public bool Fits(CastActor actor, int you, int target) => actor is Member member && member.Source.Kind switch
+    {
+        CastKind.Preset => member.Preset == presets.Find(member.Source.Preset),
+        CastKind.Mcdf => File.Exists(member.Source.File) && member.Saved == Saved(member.Source.File),
+        _ => member.Design == config.Design && member.Original.Address == objects.GetObjectAddress(From(member.Source, you, target)),
+    };
+
+    private static DateTime Saved(string file)
+    {
+        try { return File.GetLastWriteTimeUtc(file); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return default; }
+    }
+
+    /// <summary>
+    /// Adds a partner, who is ready some frames later. <paramref name="you"/>: your GPose copy's index. <paramref name="target"/>: the GPose
+    /// target's, or -1. The partner, or why there is none.
+    /// </summary>
+    public (CastActor? Actor, string? Problem) Add(CastSource source, int you, int target)
+    {
+        if (Problem is { } closed)
+            return (null, closed);
+        // They would keep a place and a name.
+        foreach (var failed in members.Where(member => member.Stage == CastStage.Failed).ToArray())
+            Undo(failed);
+        if (!penumbra.Ready)
+            return (null, "Penumbra isn't running.");
+        if (ActorPlayer.Skeleton(player.At(you)) == null)
+            return (null, "Your character isn't here yet.");
+        var name = Names.FirstOrDefault(name => !Here(name));
+        if (members.Count >= CastPlan.MostNew || name == null)
+            return (null, $"Plappy can add {CastPlan.MostNew} partners at most.");
+        var from = From(source, you, target);
+        PartnerPreset? preset = null;
+        string label;
+        switch (source.Kind)
+        {
+            case CastKind.Preset:
+                preset = presets.Find(source.Preset);
+                if (preset == null)
+                    return (null, "This preset is gone.");
+                if (PartnerPreset.Problem(preset.Name, [], preset.Id, objects.LocalPlayer?.Name.TextValue) is { } unfit)
+                    return (null, $"{preset.Name}: {unfit}");
+                if (Here(preset.Name))
+                    return (null, $"{preset.Name} is already in GPose. Pick them from the list.");
+                name = label = preset.Name;
+                break;
+            case CastKind.Mcdf:
+                if (!File.Exists(source.File))
+                    return (null, "The MCDF file isn't there any more.");
+                label = Path.GetFileNameWithoutExtension(source.File);
+                break;
+            default:
+                if (ActorPlayer.Body(player.At(from)) == null)
+                    return (null, "The partner can only be copied from an adult player character.");
+                label = from == you ? "Copy of you" : $"Copy of {objects[from]?.Name.TextValue}";
+                break;
+        }
+        var made = new Member(++lastId, source, name, Unlike(label)) { Preset = preset, Original = (from, objects.GetObjectAddress(from)) };
+        members.Add(made);
+        if (source.Kind == CastKind.Mcdf)
+        {
+            made.Saved = Saved(source.File);
+            var (file, token) = (source.File, (made.Reading = new CancellationTokenSource()).Token);
+            made.File = cleaning.ContinueWith(_ => (McdfFiles.Load(file, Folders, token, out var problem), problem), TaskScheduler.Default);
+            return (made, null);
+        }
+        if (made.Copies && config.Design != Guid.Empty)
+        {
+            made.Design = config.Design;
+            // Reads every mod that is on, so several added at once share it.
+            made.Wardrobe = members.Find(member => member is { Wardrobe: not null, Stage: CastStage.Waiting })?.Wardrobe ??
+                (penumbra.CollectionOf(0) is { } yours ? mods.Wardrobe(penumbra.Enabled(yours)) : null);
+        }
+        try
+        {
+            if (Spawn(made) is not { } problem)
+                return (made, null);
+            Undo(made);
+            return (null, problem);
+        }
+        catch
+        {
+            Undo(made);
+            throw;
+        }
+    }
+
+    /// <summary>Whether someone in the scene has the name, whoever added them, or a partner still to come.</summary>
+    private bool Here(string name) => members.Exists(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase)) ||
+        Enumerable.Range(FirstGPose, GPoseActors).Any(index => string.Equals(objects[index]?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase));
+
+    private string Unlike(string label)
+    {
+        var unlike = label;
+        for (var number = 2; members.Exists(member => member.Label == unlike); number++)
+            unlike = $"{label} ({number})";
+        return unlike;
+    }
+
+    private bool Holds((int Index, nint Address) actor) => actor.Address != 0 && objects.GetObjectAddress(actor.Index) == actor.Address;
+
+    /// <summary>Makes the actor, with the collection it is to be drawn with; why not, or null.</summary>
+    private string? Spawn(Member member)
+    {
+        // The game gives a slot and its address again: one that went since the last tick would pass for the new one.
+        foreach (var gone in members.Where(other => other.Index >= 0 && At(other.Index) != other).ToArray())
+            Undo(gone);
+        var from = member.Original.Index;
+        var index = spawner.Make(player.At(from), member.Name);
+        if (index < 0)
+            return "A partner couldn't be spawned: there is no room for another actor.";
+        (member.Index, member.Address) = (index, (nint)spawner.At(index));
+        Begin(member, CastStage.Waiting);
+        if (member.Copies)
+        {
+            penumbra.SetParent(index, penumbra.ParentOf(from) is >= 0 and var parent ? parent : from);
+            return null;
+        }
+        // Whatever is assigned to it would be assigned to that one.
+        if (!Itself(index))
+            return "Penumbra would treat this partner as you.";
+        if (member.Header is { } header)
+        {
+            member.Collection = penumbra.CollectionWith(index, member.Name, member.File!.Result.Load!.Redirects, header.Manipulations);
+            return member.Collection == null ? "Penumbra couldn't take the MCDF's files." : null;
+        }
+        if (member.Preset?.Collection is { } link && !Assign(member, link.Id))
+            Missed(member, $"the collection \"{link.Name}\"");
+        return null;
+    }
+
+    /// <summary>Whether an actor is drawn with the body Glamourer has for them: one from a look put on just now may still be on its way.</summary>
+    public bool Settled(int index) => ActorPlayer.Settled(player.At(index), glamourer.Body(index));
+
+    /// <summary>Whether Penumbra takes the actor for itself, and not for another one.</summary>
+    private bool Itself(int index) => penumbra.ParentOf(index, int.MinValue) is var parent && (parent == index || parent == -1);
+
+    /// <summary>Gives a preset's collection to its name, which Penumbra saves; whether it did.</summary>
+    private bool Assign(Member member, Guid collection)
+    {
+        member.World = spawner.At(member.Index)->HomeWorld;
+        return member.Assigned = assignments.Assign(member.Name, member.World, () => penumbra.AssignedTo(member.Index), () => penumbra.Assign(member.Index, collection));
+    }
+
+    /// <summary>Every framework tick, also while nothing plays: moves each partner a step on, and removes them all once GPose is over.</summary>
+    public void Tick(long now)
+    {
+        if (starts != penumbra.Starts)
+        {
+            starts = penumbra.Starts;
+            // Without the collection it was given, or whom it is a copy of, a partner would wear nothing of theirs.
+            foreach (var lost in members.Where(member => member.Index >= 0 && (member.Copies || member.Collection != null)).ToArray())
+            {
+                Fail(lost, $"{lost.Label} was removed: Penumbra was reloaded.");
+                log.Information(lost.Problem!);
+                Undo(lost);
+            }
+        }
+        if (members.Count == 0)
+            return;
+        if (!client.IsGPosing)
+        {
+            Clear();
+            return;
+        }
+        foreach (var member in members.ToArray())
+        {
+            // Making one may have found another gone.
+            if (!members.Contains(member))
+                continue;
+            try { Advance(member, now); }
+            catch (Exception e)
+            {
+                log.Error(e, $"{member.Label} couldn't be added.");
+                Fail(member, "Something went wrong; see the log.");
+            }
+        }
+    }
+
+    private void Advance(Member member, long now)
+    {
+        if (member.Since == 0)
+            member.Since = now;
+        member.Frames++;
+        var waited = now - member.Since;
+        if (member.Stage == CastStage.Reading)
+        {
+            Read(member, waited);
+            return;
+        }
+        if (member.Index < 0)
+            return;
+        if (At(member.Index) != member)
+        {
+            Undo(member);
+            return;
+        }
+        // Penumbra would take them for nobody, or for whoever gets that place next.
+        if (member is { Copies: true, Collection: null } && !Holds(member.Original))
+        {
+            Fail(member, $"{member.Label} left with the one they were copied from.");
+            Undo(member);
+            return;
+        }
+        var character = player.At(member.Index);
+        switch (member.Stage)
+        {
+            case CastStage.Waiting:
+                if ((member.Assigned || member.Collection != null) && member.Frames <= CollectionFrames)
+                    return;
+                if (spawner.Draw(member.Index, waited > DrawWait))
+                    Begin(member, CastStage.Drawn);
+                else if (waited > DrawLimit)
+                    Fail(member, $"{member.Label} never appeared.");
+                return;
+            case CastStage.Drawn:
+                if (member.Wardrobe is { IsCompleted: false })
+                {
+                    if (waited > WardrobeLimit)
+                        Fail(member, "Your mods took too long to read.");
+                    return;
+                }
+                if (ActorPlayer.Skeleton(character) != null)
+                    Dress(member);
+                else if (waited > DrawLimit)
+                    Fail(member, $"{member.Label} never appeared.");
+                return;
+            case CastStage.Look:
+                if (member.Redraws)
+                {
+                    if (member.Frames <= CollectionFrames)
+                        return;
+                    Begin(member, CastStage.Look);
+                    (member.Redraws, member.Redrawn) = (false, true);
+                    penumbra.Redraw(member.Index);
+                    return;
+                }
+                var drawn = ActorPlayer.Skeleton(character) != null;
+                member.Gone |= !member.Redrawn || !drawn || waited > RedrawTime;
+                // Drawn for this long with another body than Glamourer names, that is the one they have.
+                if (member.Gone && member.Frames >= LookFrames && (Settled(member.Index) || drawn && waited > BodyWait))
+                    Begin(member, CastStage.Ready);
+                else if (waited > LookLimit)
+                    Fail(member, $"{member.Label} never appeared again with their look.");
+                return;
+            case CastStage.Ready when !member.Grounded:
+                member.Grounded = spawner.Ground(member.Index);
+                return;
+        }
+    }
+
+    /// <summary>Waits for the MCDF, then makes the actor.</summary>
+    private void Read(Member member, long waited)
+    {
+        if (!member.File!.IsCompleted)
+        {
+            if (waited > ReadLimit)
+                Fail(member, "The MCDF file took too long to read.");
+            return;
+        }
+        if (member.File.Result is not (Load: { } load, _))
+        {
+            Fail(member, member.File.Result.Problem ?? "The MCDF file couldn't be read.");
+            return;
+        }
+        if (!Holds(member.Original))
+        {
+            Fail(member, "Your character isn't here any more.");
+            return;
+        }
+        member.Header = load.Header;
+        if (Spawn(member) is { } problem)
+            Fail(member, problem);
+    }
+
+    /// <summary>Puts on what goes on a drawn actor.</summary>
+    private void Dress(Member member)
+    {
+        Begin(member, CastStage.Look);
+        if (member.Header is { } header)
+        {
+            if (header.Glamourer.Length > 0 && !(member.Looked = glamourer.Put(member.Index, header.Glamourer)))
+                Missed(member, "its look (Glamourer)");
+            if (header.CustomizePlus is { } body && (member.Profile = sizes.Put(member.Index, body)) == null)
+                Missed(member, "its body sizes (Customize+)");
+            member.Redraws = true;
+        }
+        else if (member.Preset is { } preset)
+        {
+            if (preset.Design is { } design && !(member.Looked = glamourer.Apply(member.Index, design.Id)))
+                Missed(member, $"the design \"{design.Name}\"");
+            if (preset.Profile is { } profile && (member.Profile = sizes.Read(profile.Id) is { } found ? sizes.Put(member.Index, found) : null) == null)
+                Missed(member, $"the profile \"{profile.Name}\"");
+        }
+        else if (member.Design != Guid.Empty)
+        {
+            if (Untie(member) == null)
+            {
+                Fail(member, "Penumbra couldn't give the partner a collection of their own.");
+                return;
+            }
+            if (!glamourer.Apply(member.Index, member.Design))
+                Missed(member, "the design from the settings");
+            member.Wardrobe = null;
+            member.Redraws = true;
+        }
+    }
+
+    /// <summary>
+    /// Makes a copy someone of their own: files or a design for the partner alone would otherwise go on who it was copied from as well. By the
+    /// name it was spawned with it gets their look back: the files it is drawn with, their Glamourer state and their Customize+ profile. The
+    /// caller draws it again. Its collection, or null when that didn't work.
+    /// </summary>
+    private Guid? Untie(Member member)
+    {
+        var state = glamourer.State(member.Index);
+        var profile = sizes.Read(member.Index);
+        if (penumbra.CopyOf(member.Index, member.Name, true, member.Wardrobe is { IsCompletedSuccessfully: true } read ? read.Result : null) is not { } collection)
+            return null;
+        (member.Collection, member.Looked) = (collection, true);
+        if (state != null)
+            glamourer.Put(member.Index, state);
+        if (profile != null)
+            member.Profile = sizes.Put(member.Index, profile);
+        return collection;
+    }
+
+    /// <summary>
+    /// A collection only this partner has, with the look they have now, for files that can't go on the one they share. It stays theirs until they
+    /// go; the caller draws them again. Null when that didn't work.
+    /// </summary>
+    public Guid? Own(CastActor actor)
+    {
+        if (At(actor.Index) is not { } member || member != actor)
+            return null;
+        // A preset's collection may be on the user's own characters too. One in memory goes before the assignment.
+        return member.Collection ?? (member.Copies ? Untie(member) : member.Collection = penumbra.CopyOf(member.Index, member.Name, true));
+    }
+
+    private static void Begin(Member member, CastStage stage) => (member.Stage, member.Since, member.Frames, member.Gone) = (stage, 0, 0, false);
+
+    private static void Fail(Member member, string why) => (member.Stage, member.Problem) = (CastStage.Failed, why);
+
+    private static void Missed(Member member, string what)
+    {
+        member.Missing.Add(what);
+        member.Note = $"Couldn't put on {string.Join(" and ", member.Missing)}.";
+    }
+
+    public void Remove(CastActor actor)
+    {
+        if (actor is Member member && members.Contains(member))
+            Leave(member);
+    }
+
+    /// <summary>Removes the partner made from a preset that was changed or deleted: the next one is made anew.</summary>
+    public void RemoveMade(Guid preset)
+    {
+        foreach (var member in members.Where(member => member.Source.Kind == CastKind.Preset && member.Source.Preset == preset).ToArray())
+            Leave(member);
+    }
+
+    public void Clear()
+    {
+        while (members.Count > 0)
+            Leave(members[^1]);
+    }
+
+    /// <summary>Removes a partner because that was asked for, which is no problem to tell anyone about.</summary>
+    private void Leave(Member member)
+    {
+        member.Removed = true;
+        Undo(member);
+    }
+
+    /// <summary>
+    /// Takes back what was put on a partner, then deletes the actor. Each step that fails is logged and the next runs. For an actor that went by
+    /// itself only what doesn't need the object is taken back, since its index may hold another by now: an assignment stays recorded for the next
+    /// partner to go (<see cref="ClearLeftovers"/>).
+    /// </summary>
+    private void Undo(Member member)
+    {
+        var here = At(member.Index) == member;
+        members.Remove(member);
+        if (member.Stage != CastStage.Failed)
+            Fail(member, $"{member.Label} left the scene.");
+        if (member.Profile is { } profile)
+            Guarded("the profile", () => sizes.Delete(profile));
+        if (member.Looked)
+            Guarded("the look", () => glamourer.Forget(member.Name));
+        if (here && member.Assigned)
+            Guarded("the assignment", () => Unassign(member));
+        if (here)
+            Guarded("earlier assignments", () => ClearLeftovers(member));
+        if (member.Collection is { } collection)
+            Guarded("the collection", () => penumbra.Delete(collection));
+        if (member.Index >= 0)
+            spawner.Remove(member.Index);
+        Drop(member);
+
+        void Guarded(string what, Action action)
+        {
+            try { action(); }
+            catch (Exception e) { log.Warning(e, $"{member.Label}: {what} couldn't be taken back."); }
+        }
+    }
+
+    private void Unassign(Member member)
+    {
+        if (!Itself(member.Index) || !GiveBack(member.Index, member.Name, member.World))
+            log.Warning($"Penumbra couldn't take back the collection assigned to {member.Name}. It is tried again as another partner goes.");
+    }
+
+    /// <summary>Has Penumbra give a name what it had before Plappy's collection, through an actor that passes for it.</summary>
+    private bool GiveBack(int index, string name, ushort world)
+    {
+        spawner.Rename(index, name, world);
+        return assignments.TakeBack(name, world, previous => penumbra.Assign(index, previous));
+    }
+
+    /// <summary>
+    /// Undoes the assignments that other partners left: gone by themselves, or while Penumbra was away, also in an earlier session. Not for a name
+    /// someone in the scene has now: that may be another partner, or one of Instant Edit's with an assignment of its own. Penumbra finds a name
+    /// only by an object called that, so <paramref name="leaving"/>, about to be deleted, takes each name and home world for it.
+    /// </summary>
+    private void ClearLeftovers(Member leaving)
+    {
+        // The one leaving is still in the scene, so its own name isn't among them either.
+        var left = assignments.Left(Here);
+        if (left.Count == 0 || !penumbra.Ready)
+            return;
+        // A copy still counts as who it was copied from, whose own assignment this would take away.
+        if (leaving.Copies)
+            penumbra.SetParent(leaving.Index, leaving.Index);
+        if (!Itself(leaving.Index))
+            return;
+        foreach (var (name, world, _) in left)
+            GiveBack(leaving.Index, name, world);
+    }
+
+    /// <summary>Stops reading a partner's MCDF, and deletes the files it brought once that is over.</summary>
+    private void Drop(Member member)
+    {
+        if (member.File is not { } file)
+            return;
+        member.Reading!.Cancel();
+        dropping = Task.WhenAll(dropping, file.ContinueWith(done =>
+        {
+            if (done is { IsCompletedSuccessfully: true, Result: ({ } load, _) } && Folders.Drop(load.Folder) is { } problem)
+                log.Debug($"An MCDF's files couldn't be deleted: {problem}");
+        }, TaskScheduler.Default));
+    }
+
+    public void Dispose()
+    {
+        Clear();
+        spawner.Dispose();
+        try { Task.WaitAll([cleaning, dropping], 2000); }
+        catch (AggregateException e) { log.Debug(e, "An MCDF's files couldn't be deleted."); }
+        if (McdfProcessFolders.Clear(Folders) is { } problem)
+            log.Debug($"The MCDF folder couldn't be deleted: {problem}");
+    }
+}

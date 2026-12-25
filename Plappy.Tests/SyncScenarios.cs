@@ -47,6 +47,10 @@ internal static class SyncScenarios
             (PairPacket.Write(sent with { Dps = [.. Enumerable.Repeat(new DpsLink(0, 1, 0), DpsLink.Most + 1)] }), "too many of them"),
             (PairPacket.Write(sent with { Round = 5 }), "a round of nothing"), (PairPacket.Write(sent with { Round = PairPacket.MaxRound + 1 }), "one without end"),
             (PairPacket.Write(sent with { Height = 9 }), "shoes 9 m high"),
+            (PairPacket.Write(sent with { Session = sent.Session + "\n" }), "a session with a line break after it"),
+            (PairPacket.Write(new JoinPacket(sent.Session + "\n", JoinStage.Ready, "")), "an answer to one"),
+            (PairPacket.Write(sent with { Roles = [sent.Roles[0] with { Key = sent.Roles[0].Key + "\n" }, .. sent.Roles.Skip(1)] }), "a key with a line break after it"),
+            (PairPacket.Write(sent with { Roles = [sent.Roles[0] with { Hash = sent.Roles[0].Hash + "\n" }, .. sent.Roles.Skip(1)] }), "a hash with a line break after it"),
         })
             Check(PairPacket.Read(bad) == null, $"refused: {name}");
         Check(PairPacket.Read(PairPacket.Write(sent with { Name = "a\nb##c" })) is HostPacket { Name: "ab# #c" }, "names are made safe to show");

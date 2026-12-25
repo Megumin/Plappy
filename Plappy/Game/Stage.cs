@@ -35,8 +35,14 @@ internal sealed class Participant
     /// <summary>Whether this is you, rather than someone this screen only shows.</summary>
     public bool You { get; init; }
 
-    /// <summary>The name of an actor Plappy spawned for them; null for a real person.</summary>
-    public string? Spawn { get; init; }
+    /// <summary>The partner Plappy added who takes the role; null for anyone else.</summary>
+    public CastActor? Cast { get; init; }
+
+    /// <summary>In GPose, where they were last seen or put by the animation (<see cref="GroupPlace"/>); null before.</summary>
+    public Standing? Written { get; set; }
+
+    /// <summary>In GPose, where they were before the animation moved them; null for those it needn't put back.</summary>
+    public ActorPlace? Before { get; set; }
 
     private int index = -1;
 
@@ -55,6 +61,12 @@ internal sealed class Participant
     /// <summary>The index they had when last here: what was put on them comes off there.</summary>
     public int Last { get; private set; } = -1;
 
+    /// <summary>Shared, whom the game had at <see cref="Index"/> when Slappy named it: someone else may get that place.</summary>
+    public uint? Entity { get; set; }
+
+    /// <summary>Since when Slappy hasn't named them any more; 0 while it does.</summary>
+    public long MissingSince { get; set; }
+
     public RoleFiles? Files { get; set; }
 
     /// <summary>Their clip as a ground pose, for when they sit on the ground instead (<see cref="GroundSit"/>); null when they don't.</summary>
@@ -66,6 +78,9 @@ internal sealed class Participant
     public Readiness State { get; set; }
 
     public string Problem { get; set; } = string.Empty;
+
+    /// <summary>Whether the user was told that they can't be shown.</summary>
+    public bool Told { get; set; }
 
     // What was put where, to be taken off again.
     public nint Address { get; set; }
@@ -110,7 +125,7 @@ internal sealed class Participant
 /// on each. It takes everything back at the end. Every client runs its own, so each screen is right whatever the network does.
 /// Framework thread only.
 /// </summary>
-internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, PartnerLook looks, ActorPlayer player, IObjectTable objects, IPluginLog log)
+internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast cast, ActorPlayer player, IObjectTable objects, IPluginLog log)
 {
     // A redraw takes the body away within this; a body still there after it wasn't redrawn.
     private const long RedrawTime = 700, DrawLimit = 15_000;
@@ -201,7 +216,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
                 person.Problem = Problem(person) ?? string.Empty;
                 person.State = person.Problem.Length == 0 ? Readiness.Ready : Readiness.Failed;
                 // A design may have given them another body, which loads its clips from other places.
-                if (person is { State: Readiness.Ready, OwnCollection: true, Collection: { } own } && Wanted(person, person.Files) is { } wanted)
+                if (person is { State: Readiness.Ready, Collection: { } own } && (person.OwnCollection || person.Cast != null) && Wanted(person, person.Files) is { } wanted)
                     PutOn(person, own, wanted);
             }
             else if (now - person.DrawnAt > DrawLimit)
@@ -406,26 +421,33 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
     {
         if (Wanted(person, person.Files!) is not { } wanted)
             return null;
-        var alone = person.Spawn != null && looks.Always;
         var missing = wanted.Where(pair => !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value)).Select(pair => pair.Value).ToList();
-        if (!alone && missing.Count == 0)
+        var shared = penumbra.CollectionOf(person.Index);
+        // Two people on one collection may need different files in the same places: the later one gets a collection of their own, with what they
+        // wear now. That goes for someone whose files were there already, too. A partner of the cast's gets it also before the other has any files
+        // on: one made for the other would come to both, since Penumbra may take the partner for them.
+        var clash = shared != null && people.Any(other => other != person &&
+            (other.Collection ?? (person.Cast != null || other.State != Readiness.NoFile ? penumbra.CollectionOf(other.Index) : null)) == shared &&
+            other.Files is { } files && Wanted(other, files) is { } theirs && theirs.Any(pair => wanted.TryGetValue(pair.Key, out var mine) && !PenumbraLink.SameFile(mine, pair.Value)));
+        if (missing.Count == 0 && (person.Cast == null || !clash))
             return false;
-        if (penumbra.CollectionOf(person.Index) is not { } collection)
+        if (shared is not { } collection)
             return null;
-        // Penumbra's empty collection takes no files, and two people on one collection may need different files in the same places: the later one
-        // gets a collection of their own, with what they wear now.
-        if (alone || collection == Guid.Empty || people.Any(other => other != person && other.Collection == collection && Wanted(other, other.Files!) is { } theirs && theirs.Keys.Any(wanted.ContainsKey)))
+        // Penumbra's empty collection takes no files.
+        var alone = clash || collection == Guid.Empty;
+        if (alone)
         {
-            if ((person.Spawn is { } name ? looks.Make(person.Index, name) : penumbra.CopyOf(person.Index, $"Plappy {person.Name}", false)) is not { } copy)
+            // One the cast gives stays theirs after the animation.
+            if ((person.Cast is { } partner ? cast.Own(partner) : penumbra.CopyOf(person.Index, $"Plappy {person.Name}", false)) is not { } copy)
                 return null;
             collection = copy;
-            person.OwnCollection = true;
+            person.OwnCollection = person.Cast == null;
         }
         person.Collection = collection;
         if (!PutOn(person, collection, wanted))
             return null;
         // The ground pose is loaded as they sit down, so it alone is no reason to draw them again, unless they sit there already.
-        return person.OwnCollection || missing.Any(file => file != person.Ground) || book.Plays(player.Playing(person.Index), GroundSit.Key);
+        return alone || missing.Any(file => file != person.Ground) || book.Plays(player.Playing(person.Index), GroundSit.Key);
     }
 
     /// <summary>Which files the person needs where; null while they aren't drawn as someone who can take part.</summary>
@@ -459,7 +481,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
                 else
                     penumbra.Take(collection, Tag(person));
             }
-            if (person.Changed && person.Spawn == null && person.Address != 0 && objects.GetObjectAddress(person.Last) == person.Address)
+            if (person.Changed && person.Address != 0 && objects.GetObjectAddress(person.Last) == person.Address)
                 penumbra.Redraw(person.Last);
         }
         people.Clear();

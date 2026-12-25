@@ -54,6 +54,21 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         return Race.Adult(human->RaceSexId, worn[0], worn[2]) && Race.Adult(human->RaceSexId, own[0], own[2]) ? Race.Of(human->RaceSexId) : null;
     }
 
+    /// <summary>
+    /// Whether an actor is drawn, and with the body Glamourer has for it where that is known (<paramref name="wanted"/>): after a design another
+    /// one may be about to be drawn. The game's own record of the actor keeps the body from before, so it doesn't tell.
+    /// </summary>
+    public static bool Settled(Character* character, (byte Race, byte Sex, byte Body)? wanted)
+    {
+        if (Skeleton(character) == null)
+            return false;
+        var drawn = character->GetCharacterBase();
+        if (wanted is not { } body || drawn->GetModelType() != CharacterBase.ModelType.Human)
+            return true;
+        var worn = ((Human*)drawn)->Customize.Data;
+        return worn[0] == body.Race && worn[1] == body.Sex && worn[2] == body.Body;
+    }
+
     /// <summary>Why the actor can't play the clips of <paramref name="file"/> now, or null when they are safe on it.</summary>
     public string? Problem(int index, string file)
     {

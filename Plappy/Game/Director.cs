@@ -8,11 +8,12 @@ using Plappy.Sync;
 namespace Plappy.Game;
 
 /// <summary>
-/// Runs one animation at a time: on you alone, on you and partners spawned in GPose, or shared with people Slappy is connected to. Shared, it
-/// invites them, waits until everyone has their files, starts everybody at once and stops with the first who moves. Framework thread only.
+/// Runs one animation at a time: on you alone, in GPose on anyone there and partners Plappy adds, or shared with people Slappy is connected to.
+/// Shared, it invites them, waits until everyone has their files, starts everybody at once and stops with the first who moves. Framework thread
+/// only.
 /// </summary>
-internal sealed unsafe partial class Director(Configuration config, LibraryStore library, EmoteBook book, PenumbraLink penumbra, ModLibrary mods, SlappyLink slappy, HeelsLink heels, PartnerLook looks,
-    ActorPlayer player, PartnerSpawner spawner, GroundSit ground, MoveKeys keys, IObjectTable objects, IClientState client, ICondition conditions, ITargetManager targets, IPluginLog log)
+internal sealed unsafe partial class Director(Configuration config, LibraryStore library, EmoteBook book, PenumbraLink penumbra, ModLibrary mods, SlappyLink slappy, HeelsLink heels, Cast cast,
+    ActorPlayer player, GroundSit ground, MoveKeys keys, IObjectTable objects, IClientState client, ICondition conditions, ITargetManager targets, IPluginLog log)
 {
     private enum Kind
     {
@@ -21,24 +22,32 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         Shared,
     }
 
+    /// <summary>
+    /// An animation in GPose that waits until everyone is there: a partner's body, which their files depend on, is only known once they are drawn.
+    /// </summary>
+    /// <param name="Partners">The cast's partner for each role; null for you and for the others in the scene.</param>
+    /// <param name="Added">Those of them that came for this animation.</param>
+    private sealed record Casting(PairAnimation Animation, IReadOnlyList<CastPick> Picks, DpsPlan? Plan, string[] Names, CastActor?[] Partners, List<CastActor> Added);
+
     // Moving farther than this from where it began ends it. An emote or Simple Heels never moves you.
     private const float MovedAway = .1f;
-    private const long FailureShown = 4000, CarrierRepeat = 9000, FindRepeat = 1500, SendRetry = 6000, HeightRepeat = 500, HoldTime = 5000;
+    private const long FailureShown = 4000, CarrierRepeat = 9000, FindRepeat = 1500, SendRetry = 6000, HeightRepeat = 500, HoldTime = 5000, DrawLimit = 10_000;
+    // Slappy is back at its relay within 2 to 4 seconds, and names everyone again a little later.
+    private const long Patience = 8000;
     // Emotes hardly anyone plays, whose files stand in for a partner's while the sync plugins carry them. Upper body ones: they play over a
     // pose without ending it.
     private static readonly string[] Carriers = ["emote/u_make_act", "emote/u_act_emot04", "emote/u_act_emot07", "emote/u_act_emot14", "emote/u_act_emot19"];
 
-    // Names the game would allow a player (two letters at least in each): Glamourer knows nobody by another.
-    private static readonly string[] SpawnNames = ["Plappy One", "Plappy Two", "Plappy Three", "Plappy Four", "Plappy Five"];
-
     private Stage? stage;
+    private Casting? casting;
     private Kind kind;
     private PairSession? session;
     private OwnEmote? own;
     private bool ownFailed;
     private Vector3 began;
     private bool startedOn;
-    private long begunAt;
+    // When everyone of a casting was there, but for a redraw.
+    private long gatheredAt;
     private long startAt;
     // Seconds until an emote that plays once is over (0 for a loop), and whether it then starts over.
     private double length;
@@ -54,6 +63,15 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private (int Token, string[] Uids)? relay;
     private long relayUntil;
     private long unsentSince;
+    // Since when Slappy has had no connection; 0 while it has one.
+    private long lostSince;
+    // The list of people that was last gone through, by Slappy's count.
+    private int askedLast;
+    // The GPose copies of the people held, which Slappy would start over.
+    private int[] copies = [];
+    private long nextCopies;
+    // The partners the picture job had added.
+    private readonly List<CastActor> pictured = [];
     private readonly Invitations invitations = new();
     private long nextCarrier;
     private long nextHeight;
@@ -70,7 +88,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <summary>The library's entry, when it was started from here.</summary>
     public string? PlayingId { get; private set; }
 
-    public bool Active => stage != null;
+    public bool Active => stage != null || casting != null;
 
     public bool Started => startedOn;
 
@@ -107,7 +125,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         var byName = -1;
         for (var index = 200; index < 240; index++)
         {
-            if (player.At(index) == null || spawner.At(index) != null)
+            if (player.At(index) == null || cast.Of(index) != null)
                 continue;
             if (penumbra.ParentOf(index) == 0)
                 return index;
@@ -141,8 +159,116 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <summary>Plays one role on you alone; why not, or null.</summary>
     public string? PlaySolo(PairAnimation animation, int role) => Begin(animation, Kind.Solo, role, [], null);
 
-    /// <summary>Plays it on your GPose copy and spawned partners, with these DPS or without; why not, or null.</summary>
-    public string? PlayInGPose(PairAnimation animation, int role, DpsPlan? plan) => spawner.Problem ?? Begin(animation, Kind.GPose, role, [], plan);
+    /// <summary>
+    /// For the picture job: plays it on your GPose copy and the partners the settings name; why not, or null. Those added for earlier pictures
+    /// that this animation has no role for leave first, or they would be in this one too.
+    /// </summary>
+    public string? PlayForPicture(PairAnimation animation, int role, DpsPlan? plan)
+    {
+        List<CastPick> picks = [.. animation.Roles.Select((_, i) => i == role ? new CastPick.You() : (CastPick)new CastPick.New(Partner))];
+        var seats = Seats(picks, YourIndex(), Target());
+        foreach (var idle in pictured.Where(actor => !seats.Any(seat => seat.Standing == actor.Id)).ToList())
+        {
+            cast.Remove(idle);
+            pictured.Remove(idle);
+        }
+        if (PlayInGPose(animation, picks, plan) is { } why)
+            return why;
+        pictured.AddRange(casting!.Added);
+        return null;
+    }
+
+    /// <summary>Removes the partners that were added for pictures.</summary>
+    public void RemovePictured()
+    {
+        pictured.ForEach(cast.Remove);
+        pictured.Clear();
+    }
+
+    /// <summary>
+    /// Plays it in GPose on whoever is picked for each role, with these DPS or without; why not, or null. Partners that aren't there yet are
+    /// added first, and stay after it.
+    /// </summary>
+    public string? PlayInGPose(PairAnimation animation, IReadOnlyList<CastPick> picks, DpsPlan? plan)
+    {
+        // Whether partners can be added is the cast's to say: you and others in the scene need none.
+        if (!client.IsGPosing)
+            return "Enter GPose first.";
+        if (CastPlan.Problem(picks) is { } problem)
+            return problem;
+        if (picks.Count != animation.Roles.Count)
+            return "Pick someone for every role.";
+        if (!penumbra.Ready)
+            return "Penumbra isn't running.";
+        Stop();
+        var (you, target) = (YourIndex(), Target());
+        if (picks.Any(pick => pick is CastPick.You) && ActorPlayer.Body(player.At(you)) == null)
+            return you < 0 ? "Your character isn't here yet." : "Only adult player characters can take part.";
+        if (!picks.OfType<CastPick.Actor>().All(Holds))
+            return "Someone you picked has left the scene.";
+        // A copy of an earlier target, or of a preset as it was before, makes room for the one asked for now, unless it is picked or targeted itself.
+        foreach (var old in cast.Actors.Where(actor => actor.Index != target && !cast.Fits(actor, you, target) && picks.OfType<CastPick.New>().Any(pick => pick.Source == actor.Source) &&
+                     !picks.OfType<CastPick.Actor>().Any(pick => pick.Index == actor.Index)).ToList())
+            cast.Remove(old);
+        var seats = Seats(picks, you, target);
+        var added = new List<CastActor>();
+        var partners = new CastActor?[picks.Count];
+        for (var i = 0; i < seats.Count; i++)
+        {
+            if (seats[i].Spawn is not { } source)
+            {
+                partners[i] = picks[i] is CastPick.Actor picked ? cast.Of(picked.Index) : cast.Actors.FirstOrDefault(actor => actor.Id == seats[i].Standing);
+                continue;
+            }
+            (partners[i], var why) = cast.Add(source, you, target);
+            if (partners[i] is not { } partner)
+            {
+                added.ForEach(cast.Remove);
+                return why;
+            }
+            added.Add(partner);
+        }
+        casting = new Casting(animation, picks, plan, [.. picks.Select((pick, i) => pick is CastPick.You ? "You" : partners[i]?.Label ?? NameOf((CastPick.Actor)pick))], partners, added);
+        Start(Kind.GPose, animation.Name);
+        PlayingId = animation.Id;
+        return null;
+    }
+
+    /// <summary>Which roles the partners who are there already take. Someone picked from the scene isn't free for another role.</summary>
+    private IReadOnlyList<CastSeat> Seats(IReadOnlyList<CastPick> picks, int you, int target) =>
+        CastPlan.Assign(picks, [.. cast.Actors.Where(actor => actor.Stage != CastStage.Failed && cast.Fits(actor, you, target) &&
+            !picks.OfType<CastPick.Actor>().Any(pick => pick.Index == actor.Index)).Select(actor => (actor.Id, actor.Source))]);
+
+    /// <summary>Whether someone picked from the scene is still there.</summary>
+    public bool Holds(CastPick.Actor pick) => pick.Address != 0 && (nint)player.At(pick.Index) == pick.Address;
+
+    /// <summary>The adults in GPose who can take part, but for you and Plappy's own partners, by name; those of one name are numbered.</summary>
+    public List<(CastPick.Actor Pick, string Name)> InScene()
+    {
+        var you = YourIndex();
+        var found = new List<(CastPick.Actor, string)>();
+        var named = new Dictionary<string, int>();
+        for (var index = 200; index < 240; index++)
+        {
+            var character = player.At(index);
+            if (character == null || index == you || cast.Of(index) != null)
+                continue;
+            var name = NameAt(index);
+            // Counted also while they aren't drawn, so nobody's number changes for that.
+            if ((named[name] = named.GetValueOrDefault(name) + 1) is > 1 and var number)
+                name = $"{name} ({number})";
+            if (ActorPlayer.Body(character) != null)
+                found.Add((new CastPick.Actor(index, (nint)character), name));
+        }
+        return found;
+    }
+
+    public string NameOf(CastPick.Actor pick) => cast.Of(pick.Index)?.Label ?? InScene().Find(actor => actor.Pick == pick).Name ?? NameAt(pick.Index);
+
+    /// <summary>Who a copy of your target would be of; null without a target, or when it is you.</summary>
+    public string? TargetName => cast.From(new CastSource(CastKind.Target), YourIndex(), Target()) is > 0 and var index && index != YourIndex() ? NameAt(index) : null;
+
+    private string NameAt(int index) => objects[index]?.Name.TextValue is { Length: > 0 } name ? name : "Someone";
 
     /// <summary>Invites people to it: <paramref name="partners"/> holds who takes each role, null for yours.</summary>
     public string? Invite(PairAnimation animation, int role, IReadOnlyList<Peer?> partners, DpsPlan? plan)
@@ -164,7 +290,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return "Penumbra isn't running.";
         if (animation.Roles.Count == 0 || role < 0 || role >= animation.Roles.Count)
             return "This animation has no roles.";
-        if (how != Kind.GPose && Blocked() is { } busy)
+        if (Blocked() is { } busy)
             return busy;
         Stop();
         var you = YourIndex();
@@ -178,16 +304,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         var races = order.Select(i => i == role ? race : how == Kind.Shared ? ActorPlayer.Body(player.At(partners[i]!.Index)) : null).ToList();
         if (how == Kind.Shared && races.IndexOf(null) is >= 0 and var missing)
             return $"{partners[order[missing]]!.Name} isn't near you, or can't take part (adult player characters only).";
-        var source = how == Kind.GPose ? Source(you) : -1;
-        if (how == Kind.GPose && ActorPlayer.Body(player.At(source)) is var body)
-        {
-            if (body == null)
-                return "The partner can only be copied from an adult player character.";
-            for (var i = 1; i < races.Count; i++)
-                races[i] = body;
-        }
 
-        var making = new Stage(book, penumbra, looks, player, objects, log);
+        var making = new Stage(book, penumbra, cast, player, objects, log);
         var packets = new List<PacketRole>();
         for (var i = 0; i < order.Count; i++)
         {
@@ -204,7 +322,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 Place = Placement.Of(part).From(mine),
                 Lead = part.Lead - animation.Roles[role].Lead,
                 You = i == 0,
-                Spawn = how == Kind.GPose && i > 0 ? SpawnNames[i - 1] : null,
                 Index = i == 0 ? you : peer?.Index ?? -1,
                 Files = files,
             };
@@ -222,10 +339,123 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         stage = making;
         Start(how, animation.Name);
         PlayingId = animation.Id;
-        if (how != Kind.GPose)
-            Enter(animation, role);
+        Enter(animation, role);
+        Set(making, plan, order, races);
+        if (how != Kind.Shared)
+            return null;
+        session = PairSession.Invite(new HostPacket(PairPacket.NewSession(), animation.Name, animation.Source, 0, packets) { Dps = [.. dps], Round = repeats ? (int)Math.Round(length * 1000) : 0, Height = ShoeHeight() }, Now);
+        return Tell() is { } why ? Fail(why) : null;
+    }
+
+    /// <summary>Waits until everyone picked for GPose is there and drawn, then begins.</summary>
+    private void Gather(Casting on, long now)
+    {
+        if (!client.IsGPosing)
+        {
+            Finish(string.Empty);
+            return;
+        }
+        if (on.Partners.FirstOrDefault(partner => partner is { Stage: CastStage.Failed }) is { } failed)
+        {
+            // Removed by the user meanwhile, it just ends.
+            if (failed.Removed)
+            {
+                Finish(string.Empty);
+                return;
+            }
+            cast.Remove(failed);
+            Fail(failed.Problem ?? $"{failed.Label} couldn't be added.");
+            return;
+        }
+        if (on.Partners.Any(partner => partner is { Stage: not CastStage.Ready }))
+        {
+            Say(on.Added.Count > 1 ? "Adding the partners…" : "Adding the partner…");
+            gatheredAt = now;
+            return;
+        }
+        var indexes = new int[on.Picks.Count];
+        for (var i = 0; i < indexes.Length; i++)
+        {
+            indexes[i] = on.Picks[i] switch
+            {
+                CastPick.Actor actor => Holds(actor) ? actor.Index : -1,
+                CastPick.New => on.Partners[i]!.Index,
+                _ => YourIndex(),
+            };
+            if (player.At(indexes[i]) == null)
+            {
+                Fail(on.Picks[i] is CastPick.You ? "Your character isn't here any more." : $"{on.Names[i]} has left the scene.");
+                return;
+            }
+        }
+        // Someone may be drawn again just now, as after the animation before this one, or get another body from a Glamourer design.
+        var patient = now - gatheredAt <= Cast.BodyWait;
+        if (Array.FindIndex(indexes, index => patient ? !cast.Settled(index) : ActorPlayer.Skeleton(player.At(index)) == null) is >= 0 and var undrawn)
+        {
+            if (now - gatheredAt > DrawLimit)
+                Fail(on.Picks[undrawn] is CastPick.You ? "Your character isn't drawn." : $"{on.Names[undrawn]} isn't drawn.");
+            return;
+        }
+        if (Begin(on, indexes) is { } problem)
+            Fail(problem);
+    }
+
+    /// <summary>Begins in GPose, with everyone there; why not, or null.</summary>
+    private string? Begin(Casting on, int[] indexes)
+    {
+        if (indexes.Distinct().Count() < indexes.Length)
+            return "Everyone can take one role only.";
+        // The others are placed from the anchor.
+        var anchor = CastPlan.Anchor(on.Picks);
+        var first = on.Animation.Roles[anchor];
+        var order = Enumerable.Range(0, indexes.Length).OrderBy(i => i != anchor).ToList();
+        var races = order.Select(i => ActorPlayer.Body(player.At(indexes[i]))).ToList();
+        if (races.IndexOf(null) is >= 0 and var unfit)
+            return on.Picks[order[unfit]] is CastPick.You ? "Only adult player characters can take part." : $"{on.Names[order[unfit]]} can't take part: only adult player characters.";
+        // Files put on one of them would come to the other, and another plugin's actor isn't Plappy's to make someone of their own.
+        if (order.Where(i => on.Partners[i] == null).GroupBy(i => Root(indexes[i])).Select(same => same.ToList()).FirstOrDefault(same => same.Count > 1) is [var one, var other, ..])
+            return $"{on.Names[one]} and {on.Names[other]} are one character to Penumbra, so only one of them can take a role. Add a copy as a partner instead.";
+        var making = new Stage(book, penumbra, cast, player, objects, log);
+        for (var i = 0; i < order.Count; i++)
+        {
+            var role = order[i];
+            var part = on.Animation.Roles[role];
+            var (files, problem) = FilesFor(part, races[i]!, order.Count > 1 ? races[i == 0 ? 1 : 0] : null);
+            if (files == null)
+                return problem;
+            making.Add(new Participant
+            {
+                Name = on.Names[role],
+                Key = files.Key,
+                Place = Placement.Of(part).From(Placement.Of(first)),
+                Lead = part.Lead - first.Lead,
+                You = on.Picks[role] is CastPick.You,
+                Cast = on.Partners[role],
+                Index = indexes[role],
+                Address = (nint)player.At(indexes[role]),
+                Files = files,
+            });
+        }
+        // Only now: until then there is still this to end when it can't begin.
+        (stage, casting) = (making, null);
+        Say("Getting ready…");
+        Set(making, on.Plan, order, races);
+        return null;
+    }
+
+    /// <summary>The actor Penumbra takes a GPose actor for, by whom it was copied from.</summary>
+    private int Root(int index)
+    {
+        for (var steps = 0; steps < 40 && penumbra.ParentOf(index) is >= 0 and var parent && parent != index; steps++)
+            index = parent;
+        return index;
+    }
+
+    /// <summary>How long an animation takes, and the DPS that go with it; <paramref name="order"/> has the role of each of its people.</summary>
+    private void Set(Stage making, DpsPlan? plan, List<int> order, List<Race?> races)
+    {
         length = Length(making);
-        repeats = length > 0 && (how == Kind.GPose || config.Repeat);
+        repeats = length > 0 && (kind == Kind.GPose || config.Repeat);
         if (plan is { Guessed: false } || plan != null && making.People.All(person => ForAdults(person.Files!.Main)))
         {
             var links = plan.Links.Where(link => link.Fits(order.Count)).Take(DpsLink.Most)
@@ -233,21 +463,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             dps.AddRange(plan.Guessed ? DpsGuess.OnBodies(links, person => races[person]!.Female) : links);
             dpsGuessed = plan.Guessed;
         }
-        if (how == Kind.GPose)
-        {
-            looks.Begin();
-            foreach (var partner in making.People.Skip(1))
-            {
-                partner.Index = spawner.Make(player.At(source), partner.Spawn!);
-                if (partner.Index < 0)
-                    return Fail("A partner couldn't be spawned: there is no room for another actor.");
-                penumbra.SetParent(partner.Index, client.IsGPosing && penumbra.ParentOf(source) is >= 0 and var parent ? parent : source);
-            }
-        }
-        if (how != Kind.Shared)
-            return null;
-        session = PairSession.Invite(new HostPacket(PairPacket.NewSession(), animation.Name, animation.Source, 0, packets) { Dps = [.. dps], Round = repeats ? (int)(length * 1000) : 0, Height = ShoeHeight() }, Now);
-        return Tell() is { } why ? Fail(why) : null;
     }
 
     /// <summary>
@@ -259,8 +474,17 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
     }
 
-    /// <summary>The body that will play a role, when it is known: yours, your partner's, or in GPose the one they are copied from.</summary>
-    public Race? BodyFor(bool you, Peer? partner) => ActorPlayer.Body(player.At(you ? YourIndex() : client.IsGPosing ? Source(YourIndex()) : partner?.Index ?? -1));
+    /// <summary>The body that will play a role, when it is known: yours or your partner's.</summary>
+    public Race? BodyFor(bool you, Peer? partner) => ActorPlayer.Body(player.At(you ? YourIndex() : partner?.Index ?? -1));
+
+    /// <summary>The same in GPose, by who is picked for it. What a preset or an MCDF looks like is only known once such a partner is there.</summary>
+    public Race? BodyFor(CastPick pick) => ActorPlayer.Body(player.At(pick switch
+    {
+        CastPick.Actor actor => Holds(actor) ? actor.Index : -1,
+        CastPick.New { Source: { Kind: CastKind.You or CastKind.Target } copy } => cast.From(copy, YourIndex(), Target()),
+        CastPick.New { Source: var source } => cast.Actors.FirstOrDefault(actor => actor.Source == source)?.Index ?? -1,
+        _ => YourIndex(),
+    }));
 
     private void Start(Kind how, string title)
     {
@@ -271,12 +495,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         BeginOwn();
         (length, repeats, round) = (0, false, 0);
         startedOn = false;
-        begunAt = Now;
+        gatheredAt = Now;
         lineUp = null;
         linedUp = false;
         lineUpFailed = false;
         holdsPaced = letGo = false;
-        unsentSince = 0;
+        (unsentSince, lostSince, askedLast) = (0, 0, -1);
         // Someone who joins is lined up from no offset, not from one they moved themselves by before.
         if (Joined)
             TakeOffset();
@@ -304,16 +528,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             longest = Math.Max(longest, clip - person.Lead);
         }
         // In whole milliseconds, as the others are told.
-        return (int)(longest * 1000) is >= PairPacket.MinRound and <= PairPacket.MaxRound and var whole ? whole / 1000.0 : 0;
+        return (int)Math.Round(longest * 1000) is >= PairPacket.MinRound and <= PairPacket.MaxRound and var whole ? whole / 1000.0 : 0;
     }
 
-    /// <summary>The actor a spawned partner is copied from: your target (its GPose copy), else you.</summary>
-    private int Source(int you)
-    {
-        if (config.Partner != PartnerSource.Target)
-            return you;
-        return (targets.GPoseTarget ?? targets.Target)?.ObjectIndex is { } index && index != you ? index : you;
-    }
+    /// <summary>The partner the settings name.</summary>
+    public CastSource Partner => new(config.Partner == PartnerSource.Target ? CastKind.Target : CastKind.You);
+
+    /// <summary>The index of the GPose target, else of your target; -1 without one.</summary>
+    public int Target() => (targets.GPoseTarget ?? targets.Target)?.ObjectIndex ?? -1;
 
     public void Tick()
     {
@@ -323,9 +545,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             mods.Index();
         if (relayUntil != 0 && now > relayUntil && session == null)
             EndRelay();
-        if (stage == null)
-            return;
-        try { Advance(stage, now); }
+        cast.Tick(now);
+        try
+        {
+            if (casting != null)
+                Gather(casting, now);
+            if (stage != null)
+                Advance(stage, now);
+        }
         catch (Exception e)
         {
             log.Error(e, "The animation stopped.");
@@ -335,16 +562,28 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     private void Advance(Stage on, long now)
     {
-        if (kind == Kind.GPose && !client.IsGPosing || player.At(kind == Kind.GPose ? on.People[0].Index : 0) == null)
+        if (kind == Kind.GPose ? !client.IsGPosing : player.At(0) == null)
         {
             Finish(string.Empty);
+            return;
+        }
+        if (kind == Kind.GPose && on.People.FirstOrDefault(person => (nint)player.At(person.Index) != person.Address) is { } gone)
+        {
+            // Removed by the user, it just ends.
+            if (gone.Cast is { Removed: true })
+                Finish(string.Empty);
+            else
+                Finish(gone.Cast is { Stage: CastStage.Failed, Problem: { } why } ? why : $"{gone.Name} left the scene.", true);
             return;
         }
         // It goes on by itself while GPose is open: its copies there are the player's to pose. Nothing can begin there, though.
         if (kind != Kind.GPose && client.IsGPosing)
         {
             if (startedOn)
-                Hold(on);
+            {
+                Recheck(on);
+                Hold(on, now);
+            }
             else
                 Finish("Stopped: you opened GPose.", true, "Your partner is in GPose.");
             return;
@@ -361,11 +600,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         if (kind == Kind.Shared && !Follow(on, now))
             return;
-        if (kind == Kind.GPose && !Spawned(on))
-            return;
         // From here on Slappy leaves these alone; while an invitation is open, nothing is Plappy's yet.
         if (session is not { Host: true } || session.Invited.All(person => person.Answer != null))
-            Hold(on);
+            Hold(on, now);
         // Shared, nothing goes on anyone before everyone said yes and looked in their own mods: what they find decides whether the host has
         // to carry a file.
         var go = session == null || (session.Host ? session.Settled : LookedUp(on));
@@ -374,19 +611,20 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             SitDown(on);
             on.Prepare(now);
         }
-        if (on.People.FirstOrDefault(person => person.State == Readiness.Failed) is { } failed && (failed.You || kind != Kind.Shared))
+        if (on.People.FirstOrDefault(person => person.State == Readiness.Failed && (person.You || kind != Kind.Shared)) is { } failed)
         {
             Fail(failed.You ? failed.Problem : $"{failed.Name}: {failed.Problem}");
             return;
         }
-        var you = on.You!;
+        // In GPose you needn't be one of them: then it is the one the others are placed from.
+        var you = on.You ?? on.People[0];
         if (startedOn && on.Watch(now))
         {
             // Back from another emote: into the animation's own again, where you had moved to. The line-up sees to it for someone who joined.
             BeginOwn();
             offsetAgain = !Joined;
         }
-        if (go)
+        if (go && kind != Kind.GPose)
             PutSaved(you);
         // Once started, the line-up goes on in Position: the host needn't hear of it.
         var ready = go && you.State == Readiness.Ready && Posed(you, now) && (startedOn || Placed(on, now));
@@ -401,8 +639,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 nextHeight = now + HeightRepeat;
                 session.Stands(ShoeHeight());
             }
-            // A sync plugin putting someone on anew has Slappy lose them for a moment.
-            if (Tell() is not { } unsent)
+            // A sync plugin putting someone on anew has Slappy lose them for a moment, and without a connection nothing is sent at all.
+            if (Tell() is not { } unsent || lostSince != 0)
                 unsentSince = 0;
             else if (unsentSince == 0)
                 unsentSince = now;
@@ -447,6 +685,13 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             startedOn = true;
             Say(string.Empty);
         }
+        // It goes on without them here. Not before the start, whose own messages would go over it.
+        var hidden = on.People.Where(person => person is { State: Readiness.Failed, Told: false }).ToList();
+        if (hidden.Count > 0)
+        {
+            hidden.ForEach(person => person.Told = true);
+            Say(string.Join(" ", hidden.Select(person => $"{person.Name} can't be shown here: {person.Problem}")));
+        }
         var seconds = (now - startAt) / 1000.0;
         // Played once, it ends with its clips: one slowed down by Slappy, or held at its climax, takes longer than its length.
         if (!repeats && length > 0 && seconds >= length && !on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Unfinished(person.Index)))
@@ -475,9 +720,20 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         slappy.LetGo();
     }
 
-    private void Hold(Stage on)
+    private void Hold(Stage on, long now)
     {
         int[] indexes = [.. on.People.Where(person => person.Index >= 0).Select(person => person.Index)];
+        if (kind != Kind.GPose && client.IsGPosing)
+        {
+            if (now >= nextCopies)
+            {
+                nextCopies = now + 1000;
+                copies = [.. Enumerable.Range(200, 40).Where(index => player.At(index) != null && indexes.Contains(penumbra.ParentOf(index)))];
+            }
+            indexes = [.. indexes, .. copies];
+        }
+        else
+            (copies, nextCopies) = ([], 0);
         holdsPaced = slappy.HoldPaced(indexes);
         if (!holdsPaced && !letGo)
             slappy.Hold(indexes);
@@ -594,37 +850,57 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         if (Stage.Place(player.At(host.Index), out var yaw) is not { } at)
             return true;
+        var anchor = new Standing(at, yaw);
+        var moved = host.Written is { } last && anchor.Off(last);
+        host.Written = anchor;
         foreach (var person in on.People.Skip(1))
-            if (Stage.Place(player.At(person.Index), out var theirs) is { } here && LineUp.Spot(at, yaw, person.Place) is var (spot, turn) &&
-                (Vector3.Distance(here, spot) > .002f || Math.Abs(LineUp.Wrap(turn - theirs)) > .002f))
-                PartnerSpawner.Move(player.At(person.Index), spot, turn);
+        {
+            var character = player.At(person.Index);
+            if (Stage.Place(character, out var theirs) is not { } here)
+                continue;
+            var next = GroupPlace.Next(anchor, moved, new Standing(here, theirs), character->GameObject.DrawOffset, person.Written, person.Place);
+            (person.Place, person.Written) = (next.Place, next.Written);
+            if (!next.Moves)
+                continue;
+            // The cast's own stay where they end up.
+            if (person.Cast == null)
+                person.Before ??= ActorPlace.Of(character);
+            PartnerSpawner.Move(character, next.Written.At, next.Written.Yaw);
+        }
         return true;
     }
 
-    /// <summary>Waits for the spawned partners to be drawn, and for what they will wear to be read; whether they are all there.</summary>
-    private bool Spawned(Stage on)
+    /// <summary>Puts those in GPose who aren't Plappy's back where they were.</summary>
+    private void PutBack(Stage on)
     {
-        var drawn = true;
-        foreach (var person in on.People.Skip(1))
-            drawn &= spawner.Draw(person.Index);
-        if (!drawn && Now - begunAt > 10_000)
-            Fail("The partner never appeared.");
-        return drawn && looks.Ready;
+        foreach (var person in on.People)
+            if (person.Before is { } before && player.At(person.Index) is var character && character != null && (nint)character == person.Address)
+                before.PutBack(character);
     }
 
     /// <summary>Keeps up with who is where, and looks for the files that aren't here; false once it ended.</summary>
     private bool Follow(Stage on, long now)
     {
-        if (slappy.Self == null)
+        if (slappy.Self != null)
+            lostSince = 0;
+        else if (lostSince == 0)
+            lostSince = now;
+        if (lostSince != 0 && (!startedOn || now - lostSince > Patience))
         {
             Finish("Slappy & Grabby lost its connection.", true);
             return false;
         }
+        if (lostSince == 0 && slappy.Asked != askedLast)
+        {
+            askedLast = slappy.Asked;
+            foreach (var person in on.People.Where(person => !person.You))
+                Seek(person, now);
+        }
+        Recheck(on);
         foreach (var person in on.People)
         {
-            // Someone else only once they said yes themselves: the host's word isn't enough to change how they look here.
-            if (!person.You)
-                person.Index = slappy.Peers.FirstOrDefault(peer => peer.Uid == person.Uid && session != null && peer.Token == Invitations.Token(session.Id))?.Index ?? -1;
+            if (person.MissingSince != 0 && now - person.MissingSince > Patience)
+                person.Index = -1;
             // They may have moved themselves; where you stand is yours to say.
             if (!person.You && session != null)
                 person.Place = session.Packet.Roles.First(role => role.Uid == person.Uid).Place;
@@ -648,6 +924,31 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             }
         }
         return true;
+    }
+
+    /// <summary>
+    /// Takes over where Slappy says someone is. Once started, one it doesn't name stays where they were for a while: they may only have lost their
+    /// connection.
+    /// </summary>
+    private void Seek(Participant person, long now)
+    {
+        // Only once they said yes themselves: the host's word isn't enough to change how they look here.
+        if (slappy.Peers.FirstOrDefault(peer => peer.Uid == person.Uid && session != null && peer.Token == Invitations.Token(session.Id)) is { } peer)
+            (person.Index, person.Entity, person.MissingSince) = (peer.Index, objects[peer.Index]?.EntityId, 0);
+        else if (!startedOn)
+            person.Index = -1;
+        else if (person.MissingSince == 0)
+            person.MissingSince = now;
+    }
+
+    /// <summary>Lets go of those whose place someone else has by now, until Slappy names them again.</summary>
+    private void Recheck(Stage on)
+    {
+        if (kind != Kind.Shared)
+            return;
+        foreach (var person in on.People)
+            if (!person.You && person.Index >= 0 && objects[person.Index]?.EntityId != person.Entity)
+                person.Index = -1;
     }
 
     /// <summary>Whether this client has looked for every role's file in its own mods, found or not.</summary>
@@ -735,7 +1036,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         // A new invitation while something plays: the user said yes to it at Slappy's prompt, so it takes over.
         Stop();
-        var making = new Stage(book, penumbra, looks, player, objects, log);
+        var making = new Stage(book, penumbra, cast, player, objects, log);
         foreach (var role in host.Roles)
             making.Add(new Participant
             {
@@ -804,9 +1105,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     private void Finish(string status, bool problem = false, string? tell = null)
     {
-        if (stage == null)
+        if (stage == null && casting == null)
             return;
         var ending = stage;
+        // Partners who stand already stay; one still on the way was wanted for this only.
+        foreach (var partner in casting?.Added ?? [])
+            if (partner.Stage is CastStage.Reading or CastStage.Waiting)
+                cast.Remove(partner);
+        casting = null;
         var shared = session != null;
         // Someone who joined and leaves before the start says why, or the host would wait for them; that must still reach the host. Everyone
         // else hears at once that it is over.
@@ -827,10 +1133,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         slappy.StopDps();
         EndCarrier();
         TakeOffset();
-        ending.End();
+        if (ending != null)
+        {
+            PutBack(ending);
+            ending.End();
+        }
         player.ReleaseAll();
-        looks.Drop();
-        spawner.Clear();
         slappy.LetGo();
         if (leaves)
             relayUntil = Now + FailureShown;

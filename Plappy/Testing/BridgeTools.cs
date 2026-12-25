@@ -1,0 +1,351 @@
+using System.Numerics;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Dalamud.Plugin;
+using Dalamud.Plugin.Ipc;
+using Dalamud.Plugin.Ipc.Exceptions;
+using Dalamud.Plugin.Services;
+using Plappy.Game;
+using Plappy.Library;
+
+namespace Plappy.Testing;
+
+/// <summary>
+/// Test tools for XIV Bridge, a separate dev plugin that lets Claude Code look inside the running game. Registered over Dalamud IPC only when
+/// Plappy runs as a dev plugin; without the bridge nothing happens. The bridge calls <c>Plappy.XivBridge.Invoke</c> on a worker thread, and
+/// everything that touches the game or Plappy hops to the framework thread, the writing of the answer included. After Instant Pose's
+/// <c>Testing/BridgeTools.cs</c>.
+/// </summary>
+internal sealed unsafe class BridgeTools : IDisposable
+{
+    private const string Owner = "Plappy";
+    // How long play waits for the clips to be read, which the button does by staying disabled.
+    private const long ReadLimit = 20_000;
+
+    private static readonly JsonSerializerOptions JsonOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private readonly IDalamudPluginInterface pi;
+    private readonly IFramework framework;
+    private readonly IPluginLog log;
+    private readonly Configuration config;
+    private readonly Director director;
+    private readonly Cast cast;
+    private readonly PresetBook presets;
+    private readonly LibraryStore library;
+    private readonly WireMaker wires;
+    private readonly PictureJob job;
+    private readonly ActorPlayer player;
+    private readonly PenumbraLink penumbra;
+    private readonly GlamourerLink glamourer;
+    private readonly SizesLink sizes;
+    private readonly IObjectTable objects;
+    private readonly IClientState client;
+    private readonly ICallGateProvider<string, string, string> invoke;
+    private readonly ICallGateSubscriber<object> ready;
+    private volatile bool disposed;
+
+    public BridgeTools(IDalamudPluginInterface pi, IFramework framework, IPluginLog log, Configuration config, Director director, Cast cast, PresetBook presets, LibraryStore library,
+        WireMaker wires, PictureJob job, ActorPlayer player, PenumbraLink penumbra, GlamourerLink glamourer, SizesLink sizes, IObjectTable objects, IClientState client)
+    {
+        (this.pi, this.framework, this.log, this.config, this.director, this.cast, this.presets, this.library) = (pi, framework, log, config, director, cast, presets, library);
+        (this.wires, this.job, this.player, this.penumbra, this.glamourer, this.sizes, this.objects, this.client) = (wires, job, player, penumbra, glamourer, sizes, objects, client);
+        invoke = pi.GetIpcProvider<string, string, string>($"{Owner}.XivBridge.Invoke");
+        invoke.RegisterFunc(Invoke);
+        ready = pi.GetIpcSubscriber<object>("XivBridge.Ready");
+        ready.Subscribe(Register);
+        Register();
+    }
+
+    private const string Tools = """
+        [
+          { "name": "plappy_state",
+            "description": "Plappy's state: version, GPose, your and the target's object index, what plays (active, started, title, status), the partners Plappy added with their stage, problem and note, every character at 200-239 (body, drawn, Penumbra parent, collection and individual assignment, draw offset, position, rotation; parent -2147483648 means Penumbra couldn't say), the partner presets (own, Instant Edit's, and the Penumbra assignments Plappy still has to take back: name, home world, previous collection) and the recent MCDF files.",
+            "inputSchema": { "type": "object", "properties": {} } },
+          { "name": "plappy_animations",
+            "description": "Animations of Plappy's library by name: id, name, source mod, and each role's name, mod folder and timeline key. The library holds adult mods, so search narrowly.",
+            "inputSchema": { "type": "object", "required": ["search"], "properties": {
+              "search": { "type": "string", "description": "Part of the name; case doesn't matter." },
+              "limit": { "type": "integer", "description": "The most to list. Default 20." } } } },
+          { "name": "plappy_gpose",
+            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work).",
+            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own"], "description": "Default state." },
+              "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own: the partner's id from state." },
+              "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, copy_target, preset:<guid> or mcdf:<full path>." },
+              "source": { "type": "string", "description": "add: copy_you, copy_target, preset:<guid> or mcdf:<full path>." } } } },
+          { "name": "plappy_presets",
+            "description": "Partner presets. lists (default) returns Penumbra's collections, Glamourer's designs and Customize+'s profiles (id and name) to pick from. keep saves one of Plappy's own presets, whole: a link left out is none. It returns problem, or the saved preset. remove deletes one of Plappy's own and returns whether it was there. keep and remove also remove a partner made from that preset.",
+            "writes": { "action": ["keep", "remove"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["lists", "keep", "remove"], "description": "Default lists." },
+              "id": { "type": "string", "description": "The preset's guid. keep: left out for a new one. remove: needed." },
+              "name": { "type": "string", "description": "keep: a first and last name, like a player's." },
+              "collection": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Penumbra collection." },
+              "design": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Glamourer design." },
+              "profile": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Customize+ profile." } } } }
+        ]
+        """;
+
+    private void Register()
+    {
+        try
+        {
+            pi.GetIpcSubscriber<string, string, object>("XivBridge.RegisterTools").InvokeAction(Owner, Tools);
+            log.Debug("Registered the XIV Bridge test tools.");
+        }
+        catch (IpcNotReadyError)
+        {
+            // The bridge isn't loaded; XivBridge.Ready calls this when it is.
+        }
+        catch (Exception e)
+        {
+            log.Warning(e, "Could not register the XIV Bridge test tools.");
+        }
+    }
+
+    private string Invoke(string tool, string argumentsJson)
+    {
+        try
+        {
+            var arguments = (string.IsNullOrWhiteSpace(argumentsJson) ? null : JsonNode.Parse(argumentsJson)) as JsonObject ?? [];
+            return tool switch
+            {
+                "plappy_state" => Answer(State),
+                "plappy_animations" => Answer(() => Animations(arguments)),
+                "plappy_gpose" when Text(arguments, "action") == "play" => Play(arguments),
+                "plappy_gpose" => Answer(() => GPose(arguments)),
+                "plappy_presets" => Answer(() => Presets(arguments)),
+                _ => throw new ArgumentException($"Plappy has no test tool '{tool}'."),
+            };
+        }
+        catch (Exception e)
+        {
+            // As the result: Dalamud's IPC would hide the message behind one of its own.
+            if (e is not ArgumentException)
+                log.Warning(e, $"XIV Bridge: {tool} failed.");
+            return JsonSerializer.Serialize(new { error = $"{e.GetType().Name}: {e.Message}" }, JsonOptions);
+        }
+    }
+
+    private T OnFramework<T>(Func<T> run) => framework.RunOnFrameworkThread(() => disposed ? throw new InvalidOperationException("Plappy is unloading.") : run()).GetAwaiter().GetResult();
+
+    private string Answer(Func<object> run) => OnFramework(() => JsonSerializer.Serialize(run(), JsonOptions));
+
+    private object State() => new
+    {
+        version = pi.Manifest.AssemblyVersion.ToString(),
+        inGPose = client.IsGPosing,
+        you = director.YourIndex(),
+        target = director.Target(),
+        playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId },
+        castProblem = cast.Problem,
+        partners = cast.Actors.Select(Partner),
+        scene = Enumerable.Range(200, 40).Select(Actor).OfType<object>(),
+        presets = new { own = presets.Own, instantEdit = presets.Others, owned = presets.Store.Owned, problem = presets.Store.Problem },
+        recentMcdf = config.RecentMcdf,
+    };
+
+    private static object Partner(CastActor actor) => new
+    {
+        id = actor.Id,
+        label = actor.Label,
+        name = actor.Name,
+        index = actor.Index,
+        address = $"0x{actor.Address:X}",
+        stage = actor.Stage.ToString(),
+        problem = actor.Problem,
+        note = actor.Note,
+        source = new { kind = actor.Source.Kind.ToString(), preset = actor.Source.Kind == CastKind.Preset ? actor.Source.Preset : (Guid?)null, file = actor.Source.File },
+    };
+
+    private object? Actor(int index)
+    {
+        var character = player.At(index);
+        if (character == null)
+            return null;
+        var body = ActorPlayer.Body(character);
+        var (known, assigned) = penumbra.AssignedTo(index);
+        Vector3 offset = character->GameObject.DrawOffset, at = character->GameObject.Position;
+        var drawn = Stage.Place(character, out var yaw);
+        return new
+        {
+            index,
+            name = objects[index]?.Name.TextValue,
+            address = $"0x{(nint)character:X}",
+            partner = cast.Of(index)?.Id,
+            drawn = ActorPlayer.Skeleton(character) != null,
+            canTakePart = body != null,
+            race = body == null ? null : $"{body.Code} {body.Words[0]} {(body.Female ? "female" : "male")}",
+            parent = penumbra.ParentOf(index, int.MinValue),
+            collection = penumbra.CollectionOf(index),
+            assignment = new { known, collection = assigned },
+            drawOffset = Numbers(offset),
+            position = Numbers(at),
+            rotation = character->GameObject.Rotation,
+            drawnAt = drawn is { } place ? Numbers(place) : null,
+            drawnYaw = drawn == null ? (float?)null : yaw,
+        };
+    }
+
+    private static float[] Numbers(Vector3 vector) => [vector.X, vector.Y, vector.Z];
+
+    private object Animations(JsonObject arguments)
+    {
+        var search = Needed(arguments, "search");
+        var limit = Number(arguments, "limit") ?? 20;
+        var found = library.All.Where(animation => animation.Name.Contains(search, StringComparison.OrdinalIgnoreCase)).ToList();
+        return new
+        {
+            found = found.Count,
+            animations = found.Take(limit).Select(animation => new
+            {
+                id = animation.Id,
+                name = animation.Name,
+                source = animation.Source,
+                roles = animation.Roles.Select(role => new { name = role.Name, mod = role.Mod, key = role.Key }),
+            }),
+        };
+    }
+
+    // ---- GPose ----
+
+    private object GPose(JsonObject arguments)
+    {
+        switch (Text(arguments, "action") ?? "state")
+        {
+            case "state":
+                break;
+            case "stop":
+                director.Stop();
+                break;
+            case "add":
+                var (added, problem) = cast.Add(Source(Needed(arguments, "source")), director.YourIndex(), director.Target());
+                return new { problem, partner = added == null ? null : Partner(added) };
+            case "remove":
+                cast.Remove(Added(arguments));
+                break;
+            case "remove_all":
+                cast.Clear();
+                break;
+            case "own":
+                return new { collection = cast.Own(Added(arguments)) };
+            case var other:
+                throw new ArgumentException($"plappy_gpose has no action '{other}'.");
+        }
+        return State();
+    }
+
+    /// <summary>What the Play here button does. Its clips are read over some frames, so this stays on the bridge's thread and asks again.</summary>
+    private string Play(JsonObject arguments)
+    {
+        var id = Needed(arguments, "id");
+        if (arguments["picks"] is not JsonArray list)
+            throw new ArgumentException("picks is missing.");
+        var picks = list.Select(pick => pick is JsonValue value && value.TryGetValue<string>(out var text) ? text : throw new ArgumentException("Every pick must be text.")).ToList();
+        for (var until = Environment.TickCount64 + ReadLimit; ; Thread.Sleep(50))
+        {
+            var last = Environment.TickCount64 >= until;
+            var answer = OnFramework(() => Begin(id, picks) is var (begun, problem) && (begun || last)
+                ? JsonSerializer.Serialize(new { problem = begun ? problem : "Its clips are still being read.", state = State() }, JsonOptions) : null);
+            if (answer != null)
+                return answer;
+        }
+    }
+
+    /// <summary>Whether it could be tried, and then why it doesn't play, or null.</summary>
+    private (bool Tried, string? Problem) Begin(string id, List<string> picks)
+    {
+        var animation = library.Find(id) ?? throw new ArgumentException($"The library has no animation '{id}'.");
+        if (job.Running)
+            return (true, "Plappy is taking pictures.");
+        if (animation.Roles.Count == 0 || animation.Roles.Any(role => role.Key.Length == 0 || role.Mod.Length == 0))
+            return (true, "A role has no animation yet.");
+        wires.Recheck(animation);
+        return wires.Placed(animation) is { } placed ? (true, director.PlayInGPose(placed, [.. picks.Select(Pick)], null)) : (false, null);
+    }
+
+    private CastPick Pick(string text)
+    {
+        if (text == "you")
+            return new CastPick.You();
+        if (!text.StartsWith("actor:", StringComparison.Ordinal))
+            return new CastPick.New(Source(text));
+        if (!int.TryParse(text["actor:".Length..], out var index) || player.At(index) is var character && character == null)
+            throw new ArgumentException($"Nobody is at '{text}'.");
+        return new CastPick.Actor(index, (nint)character);
+    }
+
+    private static CastSource Source(string text) => text switch
+    {
+        "copy_you" => new CastSource(CastKind.You),
+        "copy_target" => new CastSource(CastKind.Target),
+        _ when text.StartsWith("preset:", StringComparison.Ordinal) => new CastSource(CastKind.Preset, Id(text["preset:".Length..])),
+        _ when text.StartsWith("mcdf:", StringComparison.Ordinal) && Path.IsPathFullyQualified(text["mcdf:".Length..]) => new CastSource(CastKind.Mcdf, File: text["mcdf:".Length..]),
+        _ => throw new ArgumentException($"'{text}' is no source: copy_you, copy_target, preset:<guid> or mcdf:<full path>."),
+    };
+
+    private CastActor Added(JsonObject arguments)
+    {
+        var id = Number(arguments, "id") ?? throw new ArgumentException("id is missing: the partner's number from state.");
+        return cast.Actors.FirstOrDefault(actor => actor.Id == id) ?? throw new ArgumentException($"There is no partner {id}.");
+    }
+
+    // ---- Presets ----
+
+    private object Presets(JsonObject arguments)
+    {
+        switch (Text(arguments, "action") ?? "lists")
+        {
+            case "lists":
+                return new { collections = Listed(penumbra.Collections()), designs = Listed(glamourer.Designs()), profiles = Listed(sizes.Profiles()) };
+            case "keep":
+                var preset = new PartnerPreset(Text(arguments, "id") is { } old ? Id(old) : Guid.NewGuid(), Needed(arguments, "name").Trim(), Link(arguments, "collection"), Link(arguments, "design"),
+                    Link(arguments, "profile"));
+                if (PartnerPreset.Problem(preset.Name, presets.Own, preset.Id, objects.LocalPlayer?.Name.TextValue) is { } problem)
+                    return new { problem, preset = (PartnerPreset?)null };
+                presets.Store.Keep(preset);
+                cast.RemoveMade(preset.Id);
+                return new { problem = presets.Store.Problem, preset };
+            case "remove":
+                var id = Id(Needed(arguments, "id"));
+                var removed = presets.Own.Any(own => own.Id == id);
+                presets.Store.Remove(id);
+                cast.RemoveMade(id);
+                return new { removed, problem = presets.Store.Problem };
+            case var other:
+                throw new ArgumentException($"plappy_presets has no action '{other}'.");
+        }
+
+        static IEnumerable<object> Listed(List<(Guid Id, string Name)> all) => all.Select(each => new { id = each.Id, name = each.Name });
+    }
+
+    private static PartnerLink? Link(JsonObject arguments, string name) => arguments[name] switch
+    {
+        null => null,
+        JsonObject link => new PartnerLink(Id(Needed(link, "id")), Needed(link, "name")),
+        _ => throw new ArgumentException($"{name} must be an object with id and name."),
+    };
+
+    // ---- Arguments ----
+
+    private static string? Text(JsonObject arguments, string name) => arguments[name] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
+    private static string Needed(JsonObject arguments, string name) => Text(arguments, name) is { Length: > 0 } text ? text : throw new ArgumentException($"{name} is missing.");
+
+    private static int? Number(JsonObject arguments, string name) => arguments[name] is not JsonValue value ? null
+        : value.TryGetValue<int>(out var number) || value.TryGetValue<string>(out var text) && int.TryParse(text, out number) ? number : null;
+
+    private static Guid Id(string text) => Guid.TryParse(text, out var id) && id != Guid.Empty ? id : throw new ArgumentException($"'{text}' is no guid.");
+
+    public void Dispose()
+    {
+        disposed = true;
+        try { pi.GetIpcSubscriber<string, object>("XivBridge.UnregisterTools").InvokeAction(Owner); }
+        catch (IpcNotReadyError) { }
+        catch (Exception e) { log.Warning(e, "Could not unregister the XIV Bridge test tools."); }
+        ready.Unsubscribe(Register);
+        invoke.UnregisterFunc();
+    }
+}

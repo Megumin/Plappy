@@ -18,4 +18,9 @@
     <EmbeddedResource Include="..\Plappy\Resources\silent.scd" LogicalName="silent.scd" />
   </ItemGroup>
 
+  <!-- For Library/McdfFile.cs, the version the plugin references. -->
+  <ItemGroup>
+    <PackageReference Include="K4os.Compression.LZ4.Legacy" Version="1.3.8" />
+  </ItemGroup>
+
 </Project>

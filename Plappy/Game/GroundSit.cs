@@ -58,8 +58,17 @@ internal sealed unsafe class GroundSit(EmoteBook book, PenumbraLink penumbra, ID
             Sweep(folder);
             // Named by what is in it: the game keeps a file it has loaded by its name.
             var copy = Path.Combine(folder.FullName, Convert.ToHexString(SHA1.HashData(moved)) + ".pap");
-            if (!File.Exists(copy))
-                File.WriteAllBytes(copy, moved);
+            if (!File.Exists(copy) || new FileInfo(copy).Length != moved.Length)
+            {
+                // Written beside it first: one cut off on the way never takes its place.
+                var part = copy + ".part";
+                try
+                {
+                    File.WriteAllBytes(part, moved);
+                    File.Move(part, copy, true);
+                }
+                finally { File.Delete(part); }
+            }
             return copies[stamp] = copy;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
