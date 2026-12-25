@@ -29,7 +29,7 @@ internal sealed class PenumbraLink : IDisposable
     private readonly GetCollections collections;
     private readonly GetCollectionForObject collectionForObject;
     private readonly SetCollectionForObject setCollection;
-    private readonly GetCurrentModSettings modSettings;
+    private readonly GetCurrentModSettingsWithTemp modSettings;
     private readonly GetAllModSettings allSettings;
     private readonly ResolveGameObjectPath resolve;
     private readonly ResolvePlayerPath resolvePlayer;
@@ -54,7 +54,7 @@ internal sealed class PenumbraLink : IDisposable
         collections = new GetCollections(pi);
         collectionForObject = new GetCollectionForObject(pi);
         setCollection = new SetCollectionForObject(pi);
-        modSettings = new GetCurrentModSettings(pi);
+        modSettings = new GetCurrentModSettingsWithTemp(pi);
         allSettings = new GetAllModSettings(pi);
         resolve = new ResolveGameObjectPath(pi);
         resolvePlayer = new ResolvePlayerPath(pi);
@@ -130,10 +130,13 @@ internal sealed class PenumbraLink : IDisposable
             : code == PenumbraApiEc.CollectionMissing ? AssignAnswer.Missing : AssignAnswer.Failed;
     }
 
-    /// <summary>The options a collection has on in a mod, by group; null when the mod is off there.</summary>
+    /// <summary>
+    /// The options a collection has on in a mod, by group; null when the mod is off there. Temporary settings count, as the user's own or a
+    /// Glamourer design's: they are what the game loads. Only ones another plugin locked with its key stay unseen.
+    /// </summary>
     public IReadOnlyDictionary<string, List<string>>? Options(Guid collection, string mod) => Call(() =>
     {
-        var (code, settings) = modSettings.Invoke(collection, mod, string.Empty, false);
+        var (code, settings) = modSettings.Invoke(collection, mod, string.Empty, false, false, 0);
         return code == PenumbraApiEc.Success && settings is { Item1: true } on ? on.Item3 : null;
     }, null, "read a mod's options");
 

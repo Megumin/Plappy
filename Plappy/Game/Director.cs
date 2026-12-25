@@ -168,14 +168,15 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public string? PlaySolo(PairAnimation animation, int role) => Begin(animation, Kind.Solo, role, [], null);
 
     /// <summary>
-    /// For the picture job: plays it on your GPose copy and the partners the settings name; why not, or null. Those added for earlier pictures
-    /// that this animation has no role for leave first, or they would be in this one too.
+    /// For the picture job: plays it on your GPose copy and the partners the settings name; why not, or null. Partners this animation has no
+    /// role for leave first, or they would be in the picture too: those added for earlier pictures, and any that stood there before, whom the
+    /// next animation that names them adds again.
     /// </summary>
     public string? PlayForPicture(PairAnimation animation, int role, DpsPlan? plan)
     {
         List<CastPick> picks = [.. animation.Roles.Select((_, i) => i == role ? new CastPick.You() : (CastPick)new CastPick.New(Partner))];
         var seats = Seats(picks, YourIndex(), Target());
-        foreach (var idle in pictured.Where(actor => !seats.Any(seat => seat.Standing == actor.Id)).ToList())
+        foreach (var idle in cast.Actors.Where(actor => !seats.Any(seat => seat.Standing == actor.Id)).ToList())
         {
             cast.Remove(idle);
             pictured.Remove(idle);

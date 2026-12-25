@@ -26,6 +26,7 @@ internal static class Changelog
             Entry("Fixed: When a partner left during an animation, someone else who took their place in the game could be redrawn or posed on your screen as it ended."),
             Entry("Fixed: With an animation from a very large mod picked, the game could stutter once a second."),
             Entry("Fixed: In GPose, a character stood in the plain idle after an animation instead of the idle pose it had before."),
+            Entry("Fixed: An option set with Penumbra's temporary settings, as a Glamourer design does, was ignored when picking which version of an animation plays."),
             Entry("Fixed: When an animation couldn't play on your side, for example without a skeleton mod it needs, you weren't told why."),
             Entry("Fixed: A repeating animation could drift apart between you and your partner over a long time."),
             Entry("Fixed: Opening GPose during an animation with a DPS could restart it on your GPose copies."),
