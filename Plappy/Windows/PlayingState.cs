@@ -45,15 +45,8 @@ internal sealed class PlayingState
     /// <summary>Whether the handles in the world are shown.</summary>
     public bool Handles { get; set; }
 
-    public bool SlappyLoaded { get; set; }
-
-    public bool DpsOn { get; set; }
-
-    public SlappyControls Slappy { get; set; } = new(0, false, true, true, 1);
+    public SlappyState Slappy { get; } = new();
 }
-
-/// <summary>What Slappy &amp; Grabby's DPS is set to: the spot as in <see cref="SlappySection.Spots"/>, the side, and the speed with 1 as 100 %.</summary>
-internal readonly record struct SlappyControls(int Spot, bool Receives, bool Align, bool Sync, float Speed);
 
 /// <summary>What the user did in the playing view or the dock in one frame.</summary>
 internal struct PlayingActions
@@ -84,16 +77,22 @@ internal struct PlayingActions
 
     public PlaceAction Place;
 
-    /// <summary>All of Slappy's controls, with the one that was changed.</summary>
-    public SlappyControls? Slappy;
+    /// <summary>Slappy's DPS from the giver to the receiver (object indices) at a spot, by Slappy's number: to end if it runs, otherwise to start.</summary>
+    public (int Giver, int Receiver, int Spot)? Dps;
 
-    public bool Climax;
+    /// <summary>A new speed for Slappy's DPS, 0 to 4.</summary>
+    public float? DpsSpeed;
+
+    /// <summary>One of Slappy's heart buttons was pressed: 0 climax, 1 cum or squirt, 2 clean up, 3 push out.</summary>
+    public int? Heart;
 
     /// <summary>Does what was asked about which window is shown.</summary>
     public readonly void Switch(ViewSwitch views)
     {
-        if (Library || Controls)
-            views.Show(Controls);
+        if (Library)
+            views.Show(false);
+        if (Controls)
+            views.Controls();
         if (Hide)
             views.Hide();
     }

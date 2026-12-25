@@ -19,9 +19,10 @@ internal sealed class PreviewWindow : ToolWindow
 
     /// <summary>
     /// What it can show: the widgets, the panel with nothing, one and both of its sections open and with everything refused, the dock below a
-    /// stand-in for the library, and the change from that to the panel.
+    /// stand-in for the library, and the change from that to the panel. Slappy's section is there with a DPS that runs, with a Slappy that is too
+    /// old, with DPS switched off, and with three people.
     /// </summary>
-    public static readonly string[] Scenes = ["widgets", "folded", "move", "slappy", "open", "problem", "dock", "transition"];
+    public static readonly string[] Scenes = ["widgets", "folded", "move", "slappy", "slappy-old", "slappy-off", "slappy-three", "open", "problem", "dock", "transition"];
 
     private static readonly string[] Counts = ["2 roles", "3 roles", "4 roles"];
     private static readonly string[] Roles = ["Role A", "Role B", "Role C", "Role D"];
@@ -36,6 +37,9 @@ internal sealed class PreviewWindow : ToolWindow
     private readonly PlayingDock dock = new();
     private readonly Curtain curtain = new();
     private readonly PlayingState state = new();
+    private readonly List<SlappyDps> running = [];
+    // Seconds until the made-up climax can be pressed again.
+    private float rests;
     private readonly ViewSwitch views;
 
     public PreviewWindow() : base(Id)
@@ -67,8 +71,9 @@ internal sealed class PreviewWindow : ToolWindow
     public void Show(string scene)
     {
         Scene = scene;
-        (Panel.View.Open[0], Panel.View.Open[1]) = (scene is "move" or "open" or "problem", scene is "slappy" or "open" or "problem");
+        (Panel.View.Open[0], Panel.View.Open[1]) = (scene is "move" or "open" or "problem", scene.StartsWith("slappy") || scene is "open" or "problem");
         Fill(scene == "problem");
+        FillSlappy(scene);
         Playing = scene != "widgets";
         // First, or an animation that begins would play the transition.
         views.Frame(Playing);
@@ -100,7 +105,35 @@ internal sealed class PreviewWindow : ToolWindow
         (state.Status, state.StatusIsProblem) = (refused ? "Sample One left." : string.Empty, refused);
         state.SpeedProblem = refused ? "Your partner's Plappy is too old for this." : null;
         state.MoveProblem = refused ? "Moving yourself needs Simple Heels." : null;
-        state.SlappyLoaded = state.DpsOn = !refused;
+    }
+
+    private void FillSlappy(string scene)
+    {
+        var slappy = state.Slappy;
+        (slappy.Available, slappy.DpsOn, slappy.Speed) = (scene != "slappy-old", scene != "slappy-off", 1);
+        slappy.Problem = scene == "problem" ? "Sample One doesn't allow that." : null;
+        slappy.People = [.. People.Take(scene == "slappy-three" ? 3 : 2).Select((name, i) => new SlappyPerson(i, name, i == 0))];
+        slappy.Running = running;
+        rests = 0;
+        running.Clear();
+        if (scene is not ("slappy-old" or "slappy-off"))
+            running.Add(new SlappyDps(0, 1, 0, true));
+        if (scene == "slappy-three")
+            running.Add(new SlappyDps(1, 2, 2, false));
+    }
+
+    /// <summary>Slappy's part, as the real one would answer.</summary>
+    private void ActSlappy(in PlayingActions did)
+    {
+        if (did.Dps is var (giver, receiver, spot))
+        {
+            var dps = new SlappyDps(giver, receiver, spot, giver == 0 || receiver == 0);
+            if (!running.Remove(dps))
+                running.Add(dps);
+        }
+        state.Slappy.Speed = did.DpsSpeed ?? state.Slappy.Speed;
+        rests = did.Heart == 0 ? 15 : Math.Max(0, rests - ImGui.GetIO().DeltaTime);
+        state.Slappy.Hearts = running.Count == 0 ? 0 : rests > 0 ? 14 : 15;
     }
 
     /// <summary>The window of the scene when it was last drawn; empty before.</summary>
@@ -163,7 +196,7 @@ internal sealed class PreviewWindow : ToolWindow
         state.Who = did.Who ?? state.Who;
         state.Handles ^= did.Handles;
         state.Facing += did.Turn;
-        state.Slappy = did.Slappy ?? state.Slappy;
+        ActSlappy(did);
         Moved += new Vector4(new Vector3(did.Push, did.Lift) * ImGui.GetIO().DeltaTime, did.Turn);
     }
 

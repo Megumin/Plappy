@@ -53,16 +53,19 @@ internal static class Chip
     public static float Width(string label) => ImGui.CalcTextSize(label).X + 22 * Theme.Current.Metrics.Scale;
 
     /// <summary>Two choices side by side as wide as the item width, with a pill that slides to the one that is on. True when it flipped.</summary>
-    public static bool Switch(string id, ref bool second, string one, string other, Vector4 oneColour, Vector4 otherColour)
+    public static bool Switch(string id, ref bool second, string one, string other, Vector4 oneColour, Vector4 otherColour, bool enabled = true)
     {
         var palette = Theme.Current.Palette;
         var scale = Theme.Current.Metrics.Scale;
         var size = new Vector2(MathF.Floor(Math.Max(1, ImGui.CalcItemWidth())), ImGui.GetFrameHeight());
-        var clicked = ImGui.InvisibleButton(id, size);
+        bool clicked;
+        using (Ui.Disabled(!enabled))
+            clicked = ImGui.InvisibleButton(id, size);
         if (clicked)
             second = !second;
         var item = ImGuiP.GetItemID();
-        var lit = Motion.To(Motion.Id(item, 1), ImGui.IsItemHovered() ? 1 : 0, .05f);
+        var lit = Motion.To(Motion.Id(item, 1), enabled && ImGui.IsItemHovered() ? 1 : 0, .05f);
+        var alpha = enabled ? 1 : .3f;
         var at = Math.Clamp(Motion.Spring(Motion.Id(item, 2), second ? 1 : 0), -.02f, 1.02f);
         var (min, max) = (ImGui.GetItemRectMin(), ImGui.GetItemRectMax());
         var (rounding, half) = (size.Y / 2, size.X / 2);
@@ -72,13 +75,14 @@ internal static class Chip
         var colour = Paint.Mix(oneColour, otherColour, at);
         var left = min.X + half * at;
         var (from, to) = (new Vector2(left, min.Y) + new Vector2(2 * scale), new Vector2(left + half, max.Y) - new Vector2(2 * scale));
-        Paint.Glow(draw, from, to, Paint.Fade(colour, .25f + .2f * lit), rounding, 4 * scale);
-        Paint.GradientRect(draw, from, to, Paint.Mix(colour, Vector4.One, .14f), colour, rounding, down: true);
+        if (enabled)
+            Paint.Glow(draw, from, to, Paint.Fade(colour, .25f + .2f * lit), rounding, 4 * scale);
+        Paint.GradientRect(draw, from, to, Paint.Fade(Paint.Mix(colour, Vector4.One, .14f), alpha), Paint.Fade(colour, alpha), rounding, down: true);
         Text(one, min.X + half / 2, 1 - at);
         Text(other, max.X - half / 2, at);
         return clicked;
 
         void Text(string label, float centre, float on) => draw.AddText(new Vector2(MathF.Round(centre - ImGui.CalcTextSize(label).X / 2), MathF.Round((min.Y + max.Y - ImGui.GetTextLineHeight()) / 2)),
-            ImGui.GetColorU32(Paint.Mix(palette.Muted, Paint.Ink(colour), on)), label);
+            ImGui.GetColorU32(enabled ? Paint.Mix(palette.Muted, Paint.Ink(colour), on) : palette.Disabled), label);
     }
 }

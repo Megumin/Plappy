@@ -41,6 +41,11 @@ internal static class ViewSwitchScenarios
 
         public bool StepHeart() => heart > 0 && --heart == 0;
 
+        /// <summary>How often the library's outline went to the panel.</summary>
+        public int Shrunk { get; private set; }
+
+        public void Shrink() => Shrunk++;
+
         public Screen Frame(int count = 1)
         {
             for (; count > 0; count--)
@@ -73,7 +78,7 @@ internal static class ViewSwitchScenarios
         /// <summary>"Controls" in the dock.</summary>
         public Screen Controls()
         {
-            views.Show(true);
+            views.Controls();
             return Frame();
         }
 
@@ -130,7 +135,9 @@ internal static class ViewSwitchScenarios
         var screen = new Screen(true).Started();
         Shows("library", screen.Library(), "Library in the panel");
         Shows("library", screen.Frame(100), "stays in the library");
+        Same(0, screen.Shrunk, "nothing shrinks at a start, nor on the way to the library");
         Shows("panel", screen.Controls(), "Controls in the dock, without the heart");
+        Same(1, screen.Shrunk, "but the library shrinks to the panel");
         Shows("none", screen.Hide(), "the panel's cross");
         Shows("none", screen.Frame(100), "keeps it closed");
 

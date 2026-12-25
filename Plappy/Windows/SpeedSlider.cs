@@ -1,3 +1,4 @@
+using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using LinkUi;
 using Plappy.Windows.Fancy;
@@ -5,11 +6,14 @@ using Plappy.Windows.Fancy;
 namespace Plappy.Windows;
 
 /// <summary>
-/// The animation's speed, in the panel and small in the dock. It shows the speed that was asked for until it is there: for someone who joined
+/// A slider for a speed that someone else sets. It shows the speed that was asked for until it is there: for someone who joined an animation
 /// that is once whoever started it answers, and without an answer it goes back.
 /// </summary>
-internal sealed class SpeedSlider
+internal sealed class SpeedSlider(string id, string tip, bool small = false, Vector4? from = null, Vector4? to = null)
 {
+    /// <summary>What the animation's own speed says.</summary>
+    public const string Animation = "How fast it plays, for everyone in it. It catches at 100 %; right-click goes back there.";
+
     // How long an answer may take, in milliseconds, and how close to the asked speed it is one.
     private const long Patience = 2000;
     private const float Close = .006f;
@@ -18,22 +22,21 @@ internal sealed class SpeedSlider
     private long until;
 
     /// <summary>The speed to show.</summary>
-    public float Shown(PlayingState state) => asked ?? state.Speed;
+    public float Shown(float speed) => asked ?? speed;
 
-    /// <summary>As wide as the item width.</summary>
-    public void Draw(PlayingState state, ref PlayingActions did, bool small = false)
+    /// <summary>As wide as the item width. The speed to ask for in this frame, or null; <paramref name="why"/> is said while it is disabled.</summary>
+    public float? Draw(float speed, float min, float max, bool enabled, string? why)
     {
         var now = Environment.TickCount64;
-        var speed = Shown(state);
-        var changed = FancySlider.Draw("##speed", ref speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, small);
-        var dragged = ImGui.IsItemActive();
-        if (changed)
-            did.Speed = speed;
+        var shown = Shown(speed);
+        var changed = FancySlider.Draw(id, ref shown, min, max, enabled, small, from, to);
+        var dragged = enabled && ImGui.IsItemActive();
         if (changed || dragged)
-            (asked, until) = (speed, now + Patience);
-        else if (asked is { } value && (MathF.Abs(value - state.Speed) < Close || now >= until))
+            (asked, until) = (shown, now + Patience);
+        else if (asked is { } value && (MathF.Abs(value - speed) < Close || now >= until))
             asked = null;
-        if (!dragged)
-            Ui.Tooltip(state.SpeedProblem ?? "How fast it plays, for everyone in it. It catches at 100 %; right-click goes back there.");
+        if (!dragged && (enabled ? tip : why) is { } text)
+            Ui.Tooltip(text);
+        return changed ? shown : null;
     }
 }

@@ -17,6 +17,9 @@ internal interface IViewPair
 
     /// <summary>Goes on by a frame. True in the one frame in which the panel takes the library's place.</summary>
     bool StepHeart();
+
+    /// <summary>The library's outline goes quickly to where the panel is, without a heart.</summary>
+    void Shrink();
 }
 
 /// <summary>
@@ -89,6 +92,13 @@ internal sealed class ViewSwitch(IViewPair pair)
     {
         pair.StopHeart();
         Open(panel);
+    }
+
+    /// <summary>From the library with the dock back to the panel.</summary>
+    public void Controls()
+    {
+        Show(true);
+        pair.Shrink();
     }
 
     /// <summary>Closes the panel; the animation goes on.</summary>

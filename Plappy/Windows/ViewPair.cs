@@ -17,4 +17,6 @@ internal sealed class ViewPair(ToolWindow library, PlayingWindow panel, Curtain 
     public void StopHeart() => curtain.Stop();
 
     public bool StepHeart() => curtain.Step();
+
+    public void Shrink() => curtain.Shrink();
 }

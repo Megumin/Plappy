@@ -9,7 +9,7 @@ namespace Plappy.Windows;
 /// <summary>What plays, in a strip below the library, with the way back to its controls.</summary>
 internal sealed class PlayingDock
 {
-    private readonly SpeedSlider speed = new();
+    private readonly SpeedSlider speed = new("##speed", SpeedSlider.Animation, true);
 
     public static float Height => BigButton.Height(true) + 14 * Theme.Current.Metrics.Scale;
 
@@ -49,11 +49,11 @@ internal sealed class PlayingDock
             if (x - left >= slider + percent + 130 * scale)
             {
                 x -= percent + 12 * scale;
-                draw.AddText(new Vector2(x, y - ImGui.GetTextLineHeight() / 2), ImGui.GetColorU32(state.SpeedProblem == null ? palette.Text : palette.Disabled), FancySlider.Percent(speed.Shown(state)));
+                draw.AddText(new Vector2(x, y - ImGui.GetTextLineHeight() / 2), ImGui.GetColorU32(state.SpeedProblem == null ? palette.Text : palette.Disabled), FancySlider.Percent(speed.Shown(state.Speed)));
                 x -= slider + 6 * scale;
                 Place(x, ImGui.GetFrameHeight());
                 ImGui.SetNextItemWidth(slider);
-                speed.Draw(state, ref did, true);
+                did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem) ?? did.Speed;
             }
 
             var end = x - 14 * scale;

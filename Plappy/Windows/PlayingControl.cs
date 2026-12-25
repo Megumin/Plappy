@@ -99,8 +99,6 @@ internal sealed class PlayingControl
         if (did.Handles)
             position.Toggle();
         position.Do(did.Place);
-        // Slappy can't be told yet, so they are only kept.
-        State.Slappy = did.Slappy ?? State.Slappy;
         if (did.Held && !spent)
             Move(did);
     }
@@ -130,7 +128,8 @@ internal sealed class PlayingControl
             nextPace = Environment.TickCount64 + 200;
             (State.SpeedProblem, State.PacedElsewhere) = (director.SpeedProblem, director.PacedElsewhere);
         }
-        (State.SlappyLoaded, State.DpsOn) = (slappy.Loaded, slappy.DpsOn);
+        // Slappy can't be told anything from here yet, so the rest of its section stays off.
+        State.Slappy.DpsOn = slappy.DpsOn;
         if ((held is { } now ? now.Yaw : Drawn(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
         {
             var looks = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));

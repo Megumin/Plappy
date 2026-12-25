@@ -18,7 +18,8 @@ internal sealed class PlayingView
     private static readonly (string Name, FontAwesomeIcon Icon)[] Sections = [("Move", FontAwesomeIcon.ArrowsAlt), ("Slappy", FontAwesomeIcon.Heart)];
 
     private readonly HeartParticles drift = new(), pops = new();
-    private readonly SpeedSlider speed = new();
+    private readonly SpeedSlider speed = new("##speed", SpeedSlider.Animation);
+    private readonly SlappySection slappy = new();
     private int clock = -1;
     private string clockText = string.Empty, tip = string.Empty;
     private (string? Title, string? Cast) tipFor;
@@ -62,7 +63,7 @@ internal sealed class PlayingView
             if (i == 0)
                 DrawMove(state, ref did);
             else
-                SlappySection.Draw(state, ref did, pops);
+                slappy.Draw(state.Slappy, ref did, pops);
             ImGui.PopID();
         }
         End();
@@ -162,9 +163,9 @@ internal sealed class PlayingView
         var start = ImGui.GetCursorScreenPos();
         var available = ImGui.GetContentRegionAvail().X;
         ImGui.SetNextItemWidth(available - ImGui.CalcTextSize("200 %").X - 6 * Theme.Current.Metrics.Scale);
-        speed.Draw(state, ref did);
+        did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem) ?? did.Speed;
         // From the right, so it stays there with fewer digits.
-        var percent = FancySlider.Percent(speed.Shown(state));
+        var percent = FancySlider.Percent(speed.Shown(state.Speed));
         ImGui.GetWindowDrawList().AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round((ImGui.GetItemRectMin().Y + ImGui.GetItemRectMax().Y - ImGui.GetTextLineHeight()) / 2)),
             ImGui.GetColorU32(state.SpeedProblem == null ? palette.Text : palette.Disabled), percent);
         if (state.SpeedProblem is { } problem)

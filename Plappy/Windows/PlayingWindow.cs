@@ -73,7 +73,7 @@ internal sealed class PlayingWindow : Window
         View.Draw(state, ref did, curtain);
         Fit();
         // From where it will be: what is in it can have changed while it was closed, and its height is a frame late.
-        curtain.Leave((next ?? Place.At) + new Vector2(Place.Size.X, tall) / 2);
+        curtain.Leave(next ?? Place.At, Place.Size with { Y = tall });
         act(did);
     }
 

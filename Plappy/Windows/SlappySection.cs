@@ -1,104 +1,242 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using LinkUi;
 using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
-/// <summary>Slappy &amp; Grabby's DPS controls in the playing view: what they are set to comes with the state, and a change goes out as one.</summary>
-internal static class SlappySection
+/// <summary>
+/// Slappy &amp; Grabby's DPS controls in the panel: who gives to whom, the spots, the speed and the heart's buttons. What runs comes with the
+/// state, and a click only asks; just who is picked and which way round is kept here.
+/// </summary>
+internal sealed class SlappySection
 {
-    public static readonly string[] Spots = ["Pussy", "Anus", "Oral", "Tits", "L Hand", "R Hand"];
+    // By Slappy's numbers.
+    private static readonly string[] Spots = ["Pussy", "Anus", "Oral", "L Hand", "R Hand", "Tits"];
+    private static readonly (string Tip, FontAwesomeIcon Icon)[] Buttons = [("Cum or squirt", FontAwesomeIcon.Tint), ("Clean up", FontAwesomeIcon.Broom), ("Push out", FontAwesomeIcon.SignOutAlt)];
+
+    private const string Nothing = "Nothing of yours is running.";
+    private const int PeoplePerRow = 4;
 
     // Slappy's own colours.
     private static readonly Vector4 Pink = new(1, .55f, .78f, 1), Receive = new(.72f, .28f, .52f, 1), Give = new(.82f, .50f, .12f, 1), Coral = new(1, .45f, .40f, 1);
 
-    /// <summary>A climax lets some of <paramref name="hearts"/> fly.</summary>
-    public static void Draw(PlayingState state, ref PlayingActions did, HeartParticles hearts)
-    {
-        var scale = Theme.Current.Metrics.Scale;
-        var gap = 4 * scale;
-        DrawStatus(state, scale);
-        var (was, now) = (state.Slappy, state.Slappy);
+    private readonly SpeedSlider speed = new("##slappy-speed", "Slappy's speed, for everything you take part in. Right-click for 100 %.", true, Pink, Coral);
 
-        // All in one row where the panel is wide enough.
+    // Object indices: whom the switch speaks for (the user, or the first role), and the other one. In GPose either can be someone else.
+    private int lead = -1, other = -1;
+    private bool receives;
+    // Which of the two was picked last: the next pick takes the other's place.
+    private bool leadPicked = true;
+    // For whom it was last looked at which way round a DPS runs, and whether any ran.
+    private (int Lead, int Other, bool Runs) seen;
+    private (string? Giver, string? Receiver) sideFor;
+    private string side = string.Empty;
+
+    /// <summary>A climax lets some of <paramref name="hearts"/> fly.</summary>
+    public void Draw(SlappyState state, ref PlayingActions did, HeartParticles hearts)
+    {
+        var gap = 4 * Theme.Current.Metrics.Scale;
         var wide = ImGui.GetContentRegionAvail().X;
+        DrawStatus(state);
+        var both = Pick(state);
+        var able = state.Available && state.DpsOn && both;
+        if (state.People.Count > 2)
+            DrawPeople(state, able, wide, gap);
+        ImGui.SetNextItemWidth(wide);
+        Chip.Switch("##side", ref receives, "Give", "Receive", Give, Receive, able);
+        if (both)
+            Ui.Tooltip(Side(state));
+        var (giver, receiver) = receives ? (other, lead) : (lead, other);
+        DrawSpots(state, able, giver, receiver, ref did, wide, gap);
+        DrawLast(state, ref did, hearts, wide, gap);
+    }
+
+    /// <summary>One line where there is something to say.</summary>
+    private static void DrawStatus(SlappyState state)
+    {
+        if (!state.Available)
+            Ui.Muted("Needs a newer Slappy & Grabby.");
+        else if (state.Problem is { } problem)
+        {
+            var warning = Theme.Current.Palette.Warning;
+            var wide = ImGui.GetContentRegionAvail().X;
+            var cut = Paint.CutText(ImGui.GetWindowDrawList(), ImGui.GetCursorScreenPos(), wide, problem, warning, warning);
+            ImGui.Dummy(new Vector2(wide, ImGui.GetTextLineHeight()));
+            if (cut)
+                Ui.Tooltip(problem);
+        }
+        else if (!state.DpsOn)
+            Ui.Muted("DPS is off in Slappy & Grabby.");
+    }
+
+    /// <summary>Keeps to two people who are there. Whether there are two.</summary>
+    private bool Pick(SlappyState state)
+    {
+        var people = state.People;
+        if (people.Count < 2)
+            return false;
+        var you = 0;
+        for (var i = people.Count - 1; i > 0; i--)
+            if (people[i].You)
+                you = i;
+        // Only in GPose can it be about two others.
+        if (Find(state, lead) == null || !state.Posed && lead != people[you].Index)
+            (lead, leadPicked) = (people[you].Index, true);
+        if (Find(state, other) == null || other == lead)
+            other = people[people[0].Index == lead ? 1 : 0].Index;
+
+        var (there, back) = (false, false);
+        for (var i = 0; i < state.Running.Count; i++)
+        {
+            var dps = state.Running[i];
+            there |= dps.Giver == lead && dps.Receiver == other;
+            back |= dps.Giver == other && dps.Receiver == lead;
+        }
+        // The way round it runs, as one of the two is picked or it begins. After that it is the user's.
+        if (seen != (lead, other, there || back) && there != back)
+            receives = back;
+        seen = (lead, other, there || back);
+        return true;
+    }
+
+    /// <summary>The others, or in GPose everyone. The two who are picked have the colours of the switch.</summary>
+    private void DrawPeople(SlappyState state, bool able, float wide, float gap)
+    {
+        var people = state.People;
+        var shown = state.Posed ? people.Count : people.Count - 1;
+        var perRow = Math.Min(shown, PeoplePerRow);
+        var size = new Vector2(MathF.Floor((wide - gap * (perRow - 1)) / perRow), 0);
+        var at = 0;
+        for (var i = 0; i < people.Count; i++)
+        {
+            var index = people[i].Index;
+            if (!state.Posed && index == lead)
+                continue;
+            if (at++ % perRow != 0)
+                ImGui.SameLine(0, gap);
+            var gives = index == lead != receives;
+            ImGui.PushID(i);
+            if (Chip.Draw("##person", people[i].Name, index == lead || index == other, able, size, gives ? Give : Receive, gives ? Give : Receive))
+                Picked(index, state.Posed);
+            ImGui.PopID();
+            Ui.Tooltip(people[i].Name);
+        }
+    }
+
+    private void Picked(int index, bool posed)
+    {
+        if (!posed)
+            other = index;
+        else if (index == lead || index == other)
+            leadPicked = index == lead;
+        else if (leadPicked)
+            (other, leadPicked) = (index, false);
+        else
+            (lead, leadPicked) = (index, true);
+    }
+
+    private static void DrawSpots(SlappyState state, bool able, int giver, int receiver, ref PlayingActions did, float wide, float gap)
+    {
+        // All in one row where the panel is wide enough.
         var widest = 0f;
         foreach (var spot in Spots)
             widest = Math.Max(widest, ImGui.CalcTextSize(spot).X);
-        var perRow = (wide - gap * (Spots.Length - 1)) / Spots.Length >= widest + 10 * scale ? Spots.Length : Spots.Length / 2;
+        var perRow = (wide - gap * (Spots.Length - 1)) / Spots.Length >= widest + 10 * Theme.Current.Metrics.Scale ? Spots.Length : Spots.Length / 2;
         var tile = new Vector2(MathF.Floor((wide - gap * (perRow - 1)) / perRow), 0);
         for (var i = 0; i < Spots.Length; i++)
         {
             if (i % perRow != 0)
                 ImGui.SameLine(0, gap);
-            if (Chip.Draw(Spots[i], Spots[i], i == now.Spot, true, tile, Pink, Coral))
-                now = now with { Spot = i };
+            var (runs, mine) = (false, false);
+            for (var each = 0; able && each < state.Running.Count; each++)
+                if (state.Running[each] is var dps && dps.Giver == giver && dps.Receiver == receiver && dps.Spot == i)
+                    (runs, mine) = (true, dps.Mine);
+            var theirs = runs && !mine && !state.Posed;
+            if (Chip.Draw(Spots[i], Spots[i], runs, able && !theirs, tile, Pink, Coral))
+                did.Dps = (giver, receiver, i);
+            if (theirs)
+                Ui.Tooltip("Only the two of them can end it.");
         }
+    }
 
-        ImGui.SetNextItemWidth(wide - Chip.Width("Align") - Chip.Width("Sync") - 2 * gap);
-        var receives = now.Receives;
-        if (Chip.Switch("##side", ref receives, "Give", "Receive", Give, Receive))
-            now = now with { Receives = receives };
-        ImGui.SameLine(0, gap);
-        if (Chip.Draw("Align", "Align", now.Align, from: Pink, to: Coral))
-            now = now with { Align = !now.Align };
-        ImGui.SameLine(0, gap);
-        if (Chip.Draw("Sync", "Sync", now.Sync, from: Pink, to: Coral))
-            now = now with { Sync = !now.Sync };
-        Ui.Tooltip("Sync animations");
+    /// <summary>The speed, the heart and its buttons.</summary>
+    private void DrawLast(SlappyState state, ref PlayingActions did, HeartParticles hearts, float wide, float gap)
+    {
+        var runs = false;
+        for (var i = 0; state.Available && i < state.Running.Count; i++)
+            runs |= state.Posed || state.Running[i].Mine;
+        var bits = state.Available ? state.Hearts : 0;
+        var none = state.Available ? state.Posed ? "Nothing is running." : Nothing : null;
 
+        var start = ImGui.GetCursorStartPos().X;
         var heart = ImGui.GetFrameHeight();
-        var percent = ImGui.CalcTextSize("400 %").X;
-        ImGui.SetNextItemWidth(wide - percent - heart - 3 * gap);
-        var speed = now.Speed;
-        if (FancySlider.Draw("##slappy-speed", ref speed, 0, 4, true, true, Pink, Coral))
-            now = now with { Speed = speed };
-        if (!ImGui.IsItemActive())
-            Ui.Tooltip("Slappy's speed. Right-click for 100 %.");
-        ImGui.SameLine(0, gap);
+        var button = new Vector2(MathF.Round(26 * Theme.Current.Metrics.Scale), 0);
+        var buttons = wide - Buttons.Length * button.X - (Buttons.Length - 1) * gap;
+        var climax = buttons - 2 * gap - heart;
+        var percent = climax - gap - ImGui.CalcTextSize("400 %").X;
+        ImGui.SetNextItemWidth(percent - gap);
+        did.DpsSpeed = speed.Draw(state.Speed, 0, 4, runs, none) ?? did.DpsSpeed;
+        ImGui.SameLine(start + percent, 0);
         ImGui.AlignTextToFramePadding();
-        Ui.Muted(FancySlider.Percent(speed));
-        ImGui.SameLine(ImGui.GetCursorStartPos().X + wide - heart, 0);
-        if (DrawClimax(hearts, heart))
-            did.Climax = true;
-        if (now != was)
-            did.Slappy = now;
+        var shown = FancySlider.Percent(speed.Shown(state.Speed));
+        if (runs)
+            Ui.Muted(shown);
+        else
+            Ui.Hint(shown);
+
+        ImGui.SameLine(start + climax, 0);
+        if (DrawClimax(hearts, heart, (bits & 1) != 0, runs, none))
+            did.Heart = 0;
+        for (var i = 0; i < Buttons.Length; i++)
+        {
+            ImGui.SameLine(start + buttons + i * (button.X + gap), 0);
+            if (Chip.Draw(Buttons[i].Tip, string.Empty, false, (bits & 2 << i) != 0, button, Pink, Coral, Buttons[i].Icon))
+                did.Heart = i + 1;
+            Ui.Tooltip(Buttons[i].Tip);
+        }
     }
 
-    private static void DrawStatus(PlayingState state, float scale)
+    /// <summary>It beats while it can be pressed. While something runs and it can't, it rests after the last time: still there, but dim and quiet.</summary>
+    private static bool DrawClimax(HeartParticles hearts, float size, bool ready, bool runs, string? none)
     {
-        const string notYet = "Not connected yet";
-        var palette = Theme.Current.Palette;
-        var draw = ImGui.GetWindowDrawList();
-        var dot = ImGui.GetCursorScreenPos() + new Vector2(5 * scale, ImGui.GetTextLineHeight() / 2);
-        var colour = !state.SlappyLoaded ? palette.Hint : state.DpsOn ? palette.Success : palette.Warning;
-        Paint.Glow(draw, dot, 3.5f * scale, Paint.Fade(colour, .4f), 4 * scale);
-        draw.AddCircleFilled(dot, 3.5f * scale, ImGui.GetColorU32(colour));
-        ImGui.SetCursorPosX(ImGui.GetCursorPosX() + 14 * scale);
-        Ui.Muted(!state.SlappyLoaded ? "Slappy isn't loaded" : state.DpsOn ? "DPS is on" : "DPS is off");
-        // Until Slappy takes these from other plugins.
-        ImGui.SameLine(ImGui.GetCursorStartPos().X + ImGui.GetContentRegionAvail().X - ImGui.CalcTextSize(notYet).X, 0);
-        Ui.Hint(notYet);
-        Ui.Tooltip("Slappy & Grabby doesn't offer these to other plugins yet. They do nothing for now.");
-    }
-
-    private static bool DrawClimax(HeartParticles hearts, float size)
-    {
-        var clicked = ImGui.InvisibleButton("##climax", new Vector2(size));
+        bool clicked;
+        using (Ui.Disabled(!ready))
+            clicked = ImGui.InvisibleButton("##climax", new Vector2(size));
         var item = ImGuiP.GetItemID();
-        var held = ImGui.IsItemActive();
+        var held = ready && ImGui.IsItemActive();
         var centre = (ImGui.GetItemRectMin() + ImGui.GetItemRectMax()) / 2;
-        var lit = Motion.To(Motion.Id(item, 1), ImGui.IsItemHovered() ? 1 : 0, .07f);
-        var beat = Motion.Beat(Motion.Id(item, 2), 1 + .6f * lit);
-        var wide = size * (.84f + .08f * beat + .08f * lit - (held ? .08f : 0));
+        var on = Motion.To(Motion.Id(item, 3), ready ? 1 : 0, .15f);
+        var lit = Motion.To(Motion.Id(item, 1), ready && ImGui.IsItemHovered() ? 1 : 0, .07f);
+        var beat = Motion.Beat(Motion.Id(item, 2), 1 + .6f * lit) * on;
+        var wide = size * (.76f + .08f * on + .08f * beat + .08f * lit - (held ? .08f : 0));
         var draw = ImGui.GetWindowDrawList();
-        Hearts.Glow(draw, centre, wide * .9f, Paint.Fade(Coral, .3f + .2f * beat + .25f * lit));
-        Hearts.Draw(draw, centre, wide, Paint.Mix(Pink, Coral, .35f + .3f * beat));
-        if (!held)
-            Ui.Tooltip("Climax");
+        if (on > 0)
+            Hearts.Glow(draw, centre, wide * .9f, Paint.Fade(Coral, (.3f + .2f * beat + .25f * lit) * on));
+        var quiet = runs ? Paint.Fade(Paint.Mix(Pink, Coral, .35f), .40f) : Theme.Current.Palette.Disabled;
+        Hearts.Draw(draw, centre, wide, Paint.Mix(quiet, Paint.Mix(Pink, Coral, .35f + .3f * beat), on));
+        if (!held && (ready ? "Climax" : runs ? "Climax: resting for a moment after the last one." : none) is { } tip)
+            Ui.Tooltip(tip);
         if (clicked)
             hearts.Burst(centre, 16, .4f);
         return clicked;
+    }
+
+    /// <summary>Who gives to whom, in words, made anew as that changes.</summary>
+    private string Side(SlappyState state)
+    {
+        var (one, two) = (Find(state, receives ? other : lead)!.Value, Find(state, receives ? lead : other)!.Value);
+        if (sideFor != (one.Name, two.Name))
+            (sideFor, side) = ((one.Name, two.Name), one.You ? $"You give to {two.Name}." : $"{one.Name} gives to {(two.You ? "you" : two.Name)}.");
+        return side;
+    }
+
+    private static SlappyPerson? Find(SlappyState state, int index)
+    {
+        for (var i = 0; i < state.People.Count; i++)
+            if (state.People[i].Index == index)
+                return state.People[i];
+        return null;
     }
 }
