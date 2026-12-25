@@ -19,7 +19,7 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
     private Dictionary<string, ModData> mods = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, HashSet<string>> skeletons = [];
     private volatile Dictionary<long, List<string>>? sizes;
-    private Dictionary<string, PeopleHint> hints = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, string> places = new(StringComparer.OrdinalIgnoreCase);
     private Task? scan, index, check;
     private long wanted;
     private int generation;
@@ -31,21 +31,21 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
 
     public string? Root { get; private set; }
 
-    /// <summary>A scan's animations, on the framework thread.</summary>
-    public event Action<List<PairAnimation>>? Scanned;
+    /// <summary>A scan's animations, and what the search knows of their mods by folder, on the framework thread.</summary>
+    public event Action<List<PairAnimation>, Dictionary<string, ModWords>>? Scanned;
 
     /// <summary>The mod folder changed (any thread): scan once it has settled.</summary>
     public void Changed() => Interlocked.Exchange(ref wanted, Environment.TickCount64 + Settle);
 
-    /// <summary>Scans again when a mod was moved into or out of a partner folder: Penumbra doesn't tell.</summary>
+    /// <summary>Scans again when a mod was moved in Penumbra's mod list, which the guesses and the search go by: Penumbra doesn't tell.</summary>
     public void Recheck()
     {
-        var (known, before, folders) = (mods, hints, config.PartnerFolders);
+        var (known, before) = (mods, places);
         if (!penumbra.Ready || Scanning || check is { IsCompleted: false } || known.Count == 0)
             return;
         check = Task.Run(async () =>
         {
-            var now = await Hints(known.Keys, folders).ConfigureAwait(false);
+            var now = await Places(known.Keys).ConfigureAwait(false);
             if (penumbra.Ready && ReferenceEquals(known, mods) && known.Keys.Any(mod => now.GetValueOrDefault(mod) != before.GetValueOrDefault(mod)))
                 Changed();
         }, stop.Token);
@@ -160,17 +160,16 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
     }
 
     /// <summary>
-    /// What Penumbra's mod list says about these mods, for those in a partner folder. The lookups end on the framework thread, and so does this:
+    /// Where these mods are in Penumbra's mod list, by folder on disk. The lookups end on the framework thread, and so does this:
     /// only a tick's delay puts the next batch in another frame, and the caller has to leave that thread itself.
     /// </summary>
-    private async Task<Dictionary<string, PeopleHint>> Hints(IEnumerable<string> folders, string names)
+    private async Task<Dictionary<string, string>> Places(IEnumerable<string> folders)
     {
-        var hints = new Dictionary<string, PeopleHint>(StringComparer.OrdinalIgnoreCase);
+        var places = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var some in folders.Chunk(Batch))
             foreach (var (folder, place) in await framework.RunOnTick(() => penumbra.Places(some), delayTicks: 1, cancellationToken: stop.Token).WaitAsync(stop.Token).ConfigureAwait(false))
-                if (PeopleHint.Of(place, names) is { } hint)
-                    hints[folder] = hint;
-        return hints;
+                places[folder] = place;
+        return places;
     }
 
     /// <summary>What a PAP moves, for telling whether two are the same; null when it can't be read.</summary>
@@ -204,14 +203,17 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
                 log.Debug($"Skipped {Path.GetFileName(folder)}: {e.Message}");
             }
         }
-        var known = await Hints(read.Keys, folders).ConfigureAwait(false);
+        var known = await Places(read.Keys).ConfigureAwait(false);
+        var words = new Dictionary<string, ModWords>(StringComparer.OrdinalIgnoreCase);
         // Off the framework thread again: this reads files for seconds.
         await Task.Run(() =>
         {
             foreach (var mod in read.Values)
             {
                 stop.Token.ThrowIfCancellationRequested();
-                try { found.AddRange(RoleGuess.Find(mod, known.GetValueOrDefault(mod.Folder), file => Motion(Path.Combine(root, mod.Folder, file)))); }
+                var place = known.GetValueOrDefault(mod.Folder);
+                words[mod.Folder] = ModWords.Of(mod, place);
+                try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders), file => Motion(Path.Combine(root, mod.Folder, file)))); }
                 catch (Exception e) { log.Warning(e, $"Skipped {mod.Folder}."); }
             }
             RoleGuess.Match(found);
@@ -221,11 +223,11 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
             if (mine != generation || stop.IsCancellationRequested)
                 return;
             mods = read;
-            hints = known;
+            places = known;
             skeletons = bones;
             sizes = null;
             log.Information($"Found {found.Count} animations in {read.Count} mods.");
-            Scanned?.Invoke(found);
+            Scanned?.Invoke(found, words);
         }).WaitAsync(stop.Token).ConfigureAwait(false);
     }
 

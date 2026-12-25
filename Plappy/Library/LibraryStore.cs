@@ -51,9 +51,39 @@ internal sealed class LibraryNotes
     public Dictionary<string, AnimationNote> Animations { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
+/// <summary>What the search knows of a mod besides its name: its place in Penumbra's mod list, and the groups and options each of its emotes is in.</summary>
+internal sealed record ModWords(string Place, IReadOnlyDictionary<string, List<(string Group, string Option)>> Emotes)
+{
+    public static ModWords Of(ModData mod, string? place)
+    {
+        var emotes = new Dictionary<string, List<(string Group, string Option)>>(StringComparer.Ordinal);
+        foreach (var group in mod.Groups)
+        {
+            // A combining group's files are in its combinations, not its options.
+            var shared = group.Kind == GroupKind.Combining ? Keys(group.Containers) : null;
+            foreach (var option in group.Options)
+                foreach (var key in shared ?? Keys([option]))
+                {
+                    if (!emotes.TryGetValue(key, out var named))
+                        emotes[key] = named = [];
+                    named.Add((group.Name, option.Name));
+                }
+        }
+        return new ModWords(place ?? string.Empty, emotes);
+
+        static List<string> Keys(IEnumerable<ModOption> options) =>
+            [.. options.SelectMany(option => option.Files.Keys).Select(AnimPaths.Parse).OfType<PapPath>().Select(pap => AnimPaths.Family(pap.Key)).Distinct()];
+    }
+
+    /// <summary>The groups and options a role can be in, without those picked for another role.</summary>
+    public IEnumerable<string> Options(AnimRole role) => role.Keys().SelectMany(key => Emotes.GetValueOrDefault(key) ?? [])
+        .Where(named => !role.Options.TryGetValue(named.Group, out var picks) || picks.Contains(named.Option)).SelectMany(named => new[] { named.Group, named.Option });
+}
+
 /// <summary>Which animations the grid shows.</summary>
 internal enum LibraryView
 {
+    All,
     Pairs,
     Favourites,
     Category,
@@ -74,6 +104,7 @@ internal sealed class LibraryStore(string path)
     private const string Own = "own|";
 
     private readonly Dictionary<string, PairAnimation> found = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, ModWords> words = new Dictionary<string, ModWords>();
     private List<PairAnimation>? all;
     private LibraryNotes notes = new();
     private bool unread, unsaved;
@@ -171,9 +202,10 @@ internal sealed class LibraryStore(string path)
         bool Same(string folder) => string.Equals(folder, from, StringComparison.OrdinalIgnoreCase);
     }
 
-    /// <summary>Takes a scan's result in place of the last one.</summary>
-    public void SetFound(IEnumerable<PairAnimation> animations)
+    /// <summary>Takes a scan's result in place of the last one, with what the search knows of the mods, by folder.</summary>
+    public void SetFound(IEnumerable<PairAnimation> animations, IReadOnlyDictionary<string, ModWords>? mods = null)
     {
+        words = mods ?? new Dictionary<string, ModWords>();
         found.Clear();
         foreach (var animation in animations)
             found[animation.Id] = animation;
@@ -249,8 +281,8 @@ internal sealed class LibraryStore(string path)
     /// <summary>The animations a view shows, narrowed to those holding every word of <paramref name="search"/>.</summary>
     public List<PairAnimation> View(LibraryView view, string? category, string search, int people = 0)
     {
-        var words = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return [.. All.Where(animation => In(animation, view, category) && (people == 0 || Math.Min(animation.Roles.Count, 4) == people) && words.All(word => Holds(animation, word)))];
+        var wanted = search.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        return [.. All.Where(animation => In(animation, view, category) && (people == 0 || Math.Min(animation.Roles.Count, 4) == people) && wanted.All(word => Holds(animation, word)))];
     }
 
     private bool In(PairAnimation animation, LibraryView view, string? category)
@@ -261,6 +293,7 @@ internal sealed class LibraryStore(string path)
         var pair = animation.Paired || note?.Custom != null;
         return view switch
         {
+            LibraryView.All => true,
             LibraryView.Pairs => pair,
             LibraryView.Favourites => note?.Favourite == true,
             LibraryView.Category => category != null && note?.Categories.Contains(category) == true,
@@ -270,9 +303,10 @@ internal sealed class LibraryStore(string path)
         };
     }
 
-    private static bool Holds(PairAnimation animation, string word)
+    private bool Holds(PairAnimation animation, string word)
     {
-        return Has(animation.Name) || Has(animation.Source) || Has(animation.Author) || animation.Roles.Any(role => Has(role.Name) || Has(AnimPaths.Label(role.Key)));
+        return Has(animation.Name) || Has(animation.Source) || Has(animation.Author) || animation.Roles.Any(role => Has(role.Name) || role.Keys().Exists(key => Has(AnimPaths.Label(key))) ||
+            Has(role.Mod) || words.GetValueOrDefault(role.Mod) is { } mod && (Has(mod.Place) || mod.Options(role).Any(Has)));
 
         bool Has(string text) => text.Contains(word, StringComparison.CurrentCultureIgnoreCase);
     }

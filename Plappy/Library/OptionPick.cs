@@ -13,11 +13,15 @@ internal sealed record RoleFiles(string Key, IReadOnlyDictionary<string, string>
 }
 
 /// <summary>
-/// Picks a mod's options for whoever plays a role: the ones the user fixed, else the one whose name fits their body and their partner's
-/// ("Miqo F with Big M"), else what the user's collection has on, else the author's default. No game access: the offline tests compile this file.
+/// Picks a mod's options for whoever plays a role: the ones the user fixed, else what the user's collection has on unless its name is for another
+/// body, else the one whose name fits their body and their partner's ("Miqo F with Big M"), else the author's default. No game access: the offline
+/// tests compile this file.
 /// </summary>
 internal static partial class OptionPick
 {
+    // Over anything a name can score, under what the user fixed.
+    private const float ChosenScore = 100;
+
     [GeneratedRegex(@"[a-z]+|\d+")]
     private static partial Regex Word();
 
@@ -37,11 +41,14 @@ internal static partial class OptionPick
         var picks = mod.Groups.ToDictionary(group => group, group => Fixed(role, group) ?? Current(current, group) ?? group.DefaultPicks());
         ModOption? best = null;
         ModGroup? bestGroup = null;
-        var bestScore = float.NegativeInfinity;
+        // With no option on that has the clip, the collection plays the files that are always on: an option left off doesn't go before those.
+        var bestScore = current != null && Clips(mod.Default).Any(pap => role.Female == null || Race.Of(pap.Race)?.Female == role.Female) &&
+            !mod.Groups.Any(group => Fixed(role, group) == null && Chosen(group).Exists(HasLoop)) ? ChosenScore - 1 : float.NegativeInfinity;
         foreach (var group in mod.Groups)
         {
             var containers = group.Kind == GroupKind.Combining ? group.Containers : group.Options;
             var active = group.Active(picks[group]).ToList();
+            var chosen = Chosen(group);
             foreach (var option in containers)
             {
                 if (!HasLoop(option))
@@ -49,14 +56,21 @@ internal static partial class OptionPick
                 // A combination has no name to go by: only the one picked counts.
                 if (group.Kind == GroupKind.Combining && !active.Contains(option))
                     continue;
-                var score = Score($"{group.Name} {option.Name}", race, partner);
+                var (score, lost) = Read($"{group.Name} {option.Name}", race, partner);
+                var on = chosen.Contains(option);
                 if (Fixed(role, group) is { } pinned)
                     score += pinned.Contains(option.Name) ? 1000 : -1000;
-                else if (RoleGuess.IsOff(option.Name))
+                else if (!on && RoleGuess.IsOff(option.Name))
                     score -= 3;
-                if (active.Contains(option))
-                    score += .5f;
-                if (score > bestScore)
+                // A name for another race or sex was picked for somebody else. One for another size may only sound like it ("Normal" speed), so it
+                // yields to a name with the right size, not to one without any.
+                if (on && !float.IsInfinity(lost))
+                    score += lost == 0 ? ChosenScore : lost + .5f;
+                else if (on || active.Contains(option))
+                    score += on ? .5f : .25f;
+                // Of several that are on, the one Penumbra puts over the others.
+                if (score > bestScore || on && score == bestScore && best != null &&
+                    (group == bestGroup ? option.Priority > best.Priority : group.Priority >= bestGroup!.Priority))
                     (best, bestGroup, bestScore) = (option, group, score);
             }
         }
@@ -81,7 +95,11 @@ internal static partial class OptionPick
         return new RoleFiles(paps.Value.Key, paps.Value.Files.ToDictionary(pair => pair.Key, pair => Full(root, pair.Value)), extra,
             best == null ? string.Empty : $"{bestGroup!.Name}: {best.Name}");
 
-        bool HasLoop(ModOption option) => option.Files.Keys.Any(path => AnimPaths.Parse(path) is { } pap && AnimPaths.PlaysOn(pap.Key) && keys.Contains(AnimPaths.Family(pap.Key)));
+        bool HasLoop(ModOption option) => Clips(option).Any();
+
+        IEnumerable<PapPath> Clips(ModOption option) => option.Files.Keys.Select(AnimPaths.Parse).OfType<PapPath>().Where(pap => AnimPaths.PlaysOn(pap.Key) && keys.Contains(AnimPaths.Family(pap.Key)));
+
+        List<ModOption> Chosen(ModGroup group) => Current(current, group) is { } mine ? [.. group.Active(mine)] : [];
     }
 
     /// <summary>The sounds, effects and props that go with one PAP of a mod: those of the option that has it, then the ones always on.</summary>
@@ -103,7 +121,10 @@ internal static partial class OptionPick
         [.. mod.Groups.Where(group => (group.Kind == GroupKind.Combining ? group.Containers : group.Options).Any(option => Plays(option, key)))];
 
     /// <summary>How well an option's name fits the person and their partner; 0 when it names neither.</summary>
-    public static float Score(string name, Race race, Race? partner)
+    public static float Score(string name, Race race, Race? partner) => Read(name, race, partner).Score;
+
+    /// <summary><see cref="Score"/>, and how much of it a wrong size cost: 0 when the name is for no other body, infinite when it is for another race or sex.</summary>
+    private static (float Score, float Lost) Read(string name, Race race, Race? partner)
     {
         var text = name.ToLowerInvariant();
         var theirs = string.Empty;
@@ -112,7 +133,11 @@ internal static partial class OptionPick
             theirs = split.Groups[2].Value;
             text = text[..split.Index];
         }
-        return Fit(text, race) + (partner == null || theirs.Length == 0 ? 0 : Fit(theirs, partner) * .5f);
+        var own = Fit(text, race);
+        if (partner == null || theirs.Length == 0)
+            return own;
+        var other = Fit(theirs, partner);
+        return (own.Score + other.Score * .5f, own.Lost + other.Lost * .5f);
     }
 
     // The words that tell a body: sex, then size.
@@ -123,17 +148,17 @@ internal static partial class OptionPick
     public static bool IsBody(string word) => word.ToLowerInvariant() is var lower &&
         (Female.Contains(lower) || Male.Contains(lower) || Standard.Contains(lower) || Tall.Contains(lower) || Big.Contains(lower) || Race.All.Any(race => race.Words.Contains(lower)));
 
-    private static float Fit(string text, Race race)
+    private static (float Score, float Lost) Fit(string text, Race race)
     {
         var words = Word().Matches(text).Select(match => match.Value).ToHashSet();
-        var score = 0f;
+        var (score, lost) = (0f, 0f);
         var races = Race.All.Where(each => each.Words.Any(word => word.Length > 2 && words.Contains(word)) || each.Words.Contains("au") && words.Contains("au") && words.Contains("ra")).ToList();
         if (races.Count > 0)
-            score += races.Any(each => each.Words == race.Words || each.Words.SequenceEqual(race.Words)) ? 6 : -6;
+            Add(races.Any(each => each.Words == race.Words || each.Words.SequenceEqual(race.Words)), 6, 6, float.PositiveInfinity);
         var female = words.Overlaps(Female);
         var male = words.Overlaps(Male);
         if (female != male)
-            score += female == race.Female ? 1 : -4;
+            Add(female == race.Female, 1, 4, float.PositiveInfinity);
         var sizes = new HashSet<BodySize>();
         if (words.Overlaps(Standard))
             sizes.Add(BodySize.Standard);
@@ -142,8 +167,14 @@ internal static partial class OptionPick
         if (words.Overlaps(Big))
             sizes.Add(BodySize.Big);
         if (sizes.Count > 0 && races.Count == 0)
-            score += sizes.Contains(race.Size) ? 3 : -2;
-        return score;
+            Add(sizes.Contains(race.Size), 3, 2, 2);
+        return (score, lost);
+
+        void Add(bool fits, float gain, float loss, float cost)
+        {
+            score += fits ? gain : -loss;
+            lost += fits ? 0 : cost;
+        }
     }
 
     private static List<string>? Fixed(AnimRole role, ModGroup group) => role.Options.GetValueOrDefault(group.Name);

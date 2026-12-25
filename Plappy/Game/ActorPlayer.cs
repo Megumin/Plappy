@@ -18,9 +18,11 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     private const float DurationTolerance = 1e-3f;
     private const int MaxControls = 64;
 
-    private sealed record Held(nint Address, CharacterModes Mode, byte ModeParam, ushort Base, ushort Before, (int, int) Size);
+    private sealed record Held(nint Address, CharacterModes Mode, byte ModeParam, ushort Base, ushort Before, (int, int) Size, ushort Timeline);
 
     private readonly Dictionary<int, Held> held = [];
+    // By the actor and the clip's length.
+    private readonly Dictionary<(int Index, float Length), ClipPace> paces = [];
     private readonly Dictionary<(string Path, long Size, long Written), List<ClipFacts>> facts = [];
 
     public Character* At(int index)
@@ -112,12 +114,31 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         if (Skeleton(character) is not { } size)
             return;
         var before = held.GetValueOrDefault(index) is { } known && known.Address == (nint)character
-            ? known with { Size = size }
-            : new Held((nint)character, character->Mode, character->ModeParam, character->Timeline.BaseOverride, Playing(index), size);
+            ? known with { Size = size, Timeline = timeline }
+            : new Held((nint)character, character->Mode, character->ModeParam, character->Timeline.BaseOverride, Playing(index), size, timeline);
         held[index] = before;
         character->SetMode(CharacterModes.AnimLock, 0);
         character->Timeline.BaseOverride = timeline;
         character->Timeline.TimelineSequencer.PlayTimeline(timeline);
+    }
+
+    /// <summary>Whether another plugin has put a timeline of its own on an actor that is held.</summary>
+    public bool Overruled(int index) =>
+        held.TryGetValue(index, out var hold) && At(index) is var character && character != null && (nint)character == hold.Address &&
+        character->Timeline.BaseOverride != 0 && character->Timeline.BaseOverride != hold.Timeline;
+
+    /// <summary>Takes the hold off an actor that plays something else by now, which goes on.</summary>
+    public void Yield(int index)
+    {
+        if (!held.Remove(index, out var hold))
+            return;
+        var character = At(index);
+        if (character == null || (nint)character != hold.Address)
+            return;
+        if (character->Timeline.BaseOverride == hold.Timeline)
+            character->Timeline.BaseOverride = hold.Base;
+        if (character->Mode == CharacterModes.AnimLock)
+            character->SetMode(hold.Mode, hold.ModeParam);
     }
 
     /// <summary>
@@ -166,13 +187,57 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     {
         foreach (var index in held.Keys.ToArray())
             Release(index);
+        StartOver();
     }
+
+    /// <summary>Has every clip go by the shared clock again, whatever its speed was before.</summary>
+    public void StartOver() => paces.Clear();
+
+    /// <summary>Whether a clip of the actor's still has to join in with another's (<see cref="Follow"/>).</summary>
+    public bool Joins(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Joins);
+
+    /// <summary>Has the actor's clips go along with those of <paramref name="other"/> once they play again.</summary>
+    public void Follow(int index, int other)
+    {
+        if (Clock(other) is not { } leads)
+            return;
+        foreach (var (key, pace) in paces)
+            if (key.Index == index)
+                pace.Join(leads);
+    }
+
+    /// <summary>Whether the actor's clips have been kept in time and go at their own speed now.</summary>
+    public bool OwnPace(int index) => Clock(index) != null && !paces.Any(pace => pace.Key.Index == index && (pace.Value.Paced || pace.Value.Joins));
+
+    // A longer loop tells the round as well.
+    private ClipPace? Clock(int index) => paces.Where(pace => pace.Key.Index == index).OrderByDescending(pace => pace.Key.Length).Select(pace => pace.Value).FirstOrDefault();
+
+    /// <summary>
+    /// The loop an actor is in by the game's own account, which one that plays once never changes to: the mode, the emote or posture and, sitting
+    /// or lying, the pose. What it was in before, while it is held.
+    /// </summary>
+    public (CharacterModes Mode, byte Param, byte Pose) Loop(int index)
+    {
+        var character = At(index);
+        if (character == null)
+            return default;
+        var (mode, param) = held.TryGetValue(index, out var hold) ? (hold.Mode, hold.ModeParam) : (character->Mode, character->ModeParam);
+        return (mode, param, mode == CharacterModes.InPositionLoop ? character->EmoteController.CPoseState : (byte)0);
+    }
+
+    /// <summary>Whether the actor's clip that plays once goes at a speed set elsewhere and hasn't reached its end yet.</summary>
+    public bool Unfinished(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Unfinished(pace.Key.Length));
+
+    /// <summary>Whether another plugin has stopped the actor's clip.</summary>
+    public bool Frozen(int index) => paces.Any(pace => pace.Key.Index == index && pace.Value.Frozen);
 
     /// <summary>
     /// Moves the clips of <paramref name="file"/> on the actor to where they should be <paramref name="elapsed"/> seconds after the start,
-    /// when they are off by more than anyone sees. Whether one of them was there. A clip is known by its length.
+    /// when they are off by more than anyone sees and nobody else sets their speed (<see cref="ClipPace"/>). Whether one of them was there. A
+    /// clip is known by its length. <paramref name="clock"/>: an actor with a pace of its own (<see cref="OwnPace"/>), whose clock they go by
+    /// once their speed is their own again; -1 for none.
     /// </summary>
-    public bool Keep(int index, string file, double elapsed, float lead, bool loops)
+    public bool Keep(int index, string file, double elapsed, float lead, bool loops, int clock)
     {
         var character = At(index);
         if (Skeleton(character) == null)
@@ -180,7 +245,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
         List<ClipFacts> clips;
         try { clips = Facts(file); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return false; }
-        var found = false;
+        var playing = new List<(nint Control, float Length)>();
         for (var buffer = 0; buffer < 2; buffer++)
         {
             var animated = character->GetCharacterBase()->Skeleton->PartialSkeletons[0].GetHavokAnimatedSkeleton(buffer);
@@ -192,15 +257,32 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
                 if (control == null || control->Binding.ptr == null || control->Binding.ptr->Animation.ptr == null)
                     continue;
                 var duration = control->Binding.ptr->Animation.ptr->Duration;
-                if (!clips.Any(clip => Math.Abs(clip.Duration - duration) < DurationTolerance))
-                    continue;
-                found = true;
-                var target = Phase.Target(elapsed, lead, duration, loops);
-                if (Phase.Off(control->LocalTime, target, duration, loops))
+                if (clips.Any(clip => Math.Abs(clip.Duration - duration) < DurationTolerance))
+                    playing.Add(((nint)control, duration));
+            }
+        }
+        foreach (var same in playing.GroupBy(one => one.Length, one => one.Control))
+        {
+            // One that has faded out keeps whatever speed it had.
+            var shown = new List<(float Time, float Speed)>();
+            foreach (var pointer in same)
+            {
+                var control = (hkaDefaultAnimationControl*)pointer;
+                if (control->EaseStatus != hkaDefaultAnimationControl.EaseStatusEnum.EasedOut)
+                    shown.Add((control->LocalTime, control->PlaybackSpeed));
+            }
+            if (!paces.TryGetValue((index, same.Key), out var pace))
+                paces[(index, same.Key)] = pace = new ClipPace();
+            if (pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock)) is not { } target)
+                continue;
+            foreach (var pointer in same)
+            {
+                var control = (hkaDefaultAnimationControl*)pointer;
+                if (Phase.Off(control->LocalTime, target, same.Key, loops))
                     control->LocalTime = target;
             }
         }
-        return found;
+        return playing.Count > 0;
     }
 
     // Through the game's own call: on you, the lock also sets a condition that blocks emotes and more until it is told of the change.

@@ -63,6 +63,10 @@ internal static partial class RoleGuess
     [GeneratedRegex(@"^\W*(off|none|disabled?|no|vanilla|-+)\W*$", RegexOptions.IgnoreCase)]
     private static partial Regex OffName();
 
+    // What tells an option with sounds from the same one without, in a name of only words. A number after it may only count the options.
+    [GeneratedRegex(@"\b(?:(?:(?:no|without|with|w o|w) ?)?(?:sounds?|sfx|audio|voices?|va|moans?|noises?)(?: (?:on|off|muted|disabled))?|silent|silenced|soundless|muted?)\b(?<number> \d+$)?")]
+    private static partial Regex SoundWord();
+
     public static bool IsOff(string option) => option.Length == 0 || OffName().IsMatch(option);
 
     /// <summary>One set of files in the mod and the emotes it holds.</summary>
@@ -87,9 +91,11 @@ internal static partial class RoleGuess
         var people = hint?.People ?? 0;
         var found = !paired ? [] : all.Count > 1 ? Several(mod, parts, all, people, content)
             : SameKey(mod, parts, all[0]) is { Count: > 0 } roles ? roles : people > 2 ? [] : TwoClips(mod, parts, all[0], content);
-        if (found.Count == 0)
-            // Nothing says who does what: every emote on its own, to be put together by hand.
-            found = [.. all.Take(12).Select(key => Alone(mod, parts, key, all.Count > 1))];
+        // Every emote that is in none of them, which is all when nothing says who does what, on its own, to be put together by hand. One the mod
+        // only has the start or end of can't be played.
+        var whole = parts.SelectMany(part => part.Option.Files.Keys).Select(AnimPaths.Parse).OfType<PapPath>().Where(pap => AnimPaths.PlaysOn(pap.Key)).Select(pap => AnimPaths.Family(pap.Key)).ToHashSet();
+        var covered = found.SelectMany(animation => animation.Roles).SelectMany(role => role.Variants.Append(role.Key)).ToHashSet();
+        found = [.. found, .. all.Where(key => whole.Contains(key) && !covered.Contains(key)).Select(key => Alone(mod, parts, key, all.Count > 1))];
         foreach (var animation in found)
             // One that is left over beside whole ones isn't half of a pair.
             animation.Paired = paired && (animation.Roles.Count > 1 || found.TrueForAll(other => other.Roles.Count == 1));
@@ -568,17 +574,34 @@ internal static partial class RoleGuess
             // "Bottom (no sounds)" is the bottom again.
             if (roles.DistinctBy(Plain).ToList() is { Count: >= 2 } distinct)
                 roles = distinct;
+            if (roles.Where((name, i) => !roles.Take(i).Any(other => OnlySounds(name, other, options))).ToList() is { Count: >= 2 } heard)
+                roles = heard;
             if (roles.Count is < 2 or > MaxRoles)
                 continue;
             return [Make(mod, null, key, [.. roles.Select(name =>
             {
                 var role = Role(mod, name.Length <= 2 ? $"Partner {name}" : name, key);
-                role.Options[group.Key.Name] = [name];
+                // With and without sounds are versions of it, and the one on in the collection is taken.
+                role.Options[group.Key.Name] = [name, .. options.Where(other => !roles.Contains(other) && OnlySounds(name, other, options))];
                 return role;
             })])];
         }
         return OwnGroups(mod, parts, key);
     }
+
+    /// <summary>Whether two options of a group are the same but for the sounds: "M" and "M (no sounds)".</summary>
+    private static bool OnlySounds(string a, string b, List<string> options)
+    {
+        return (HasSoundWord(a) || HasSoundWord(b)) && Rest(a) is { Length: > 0 } rest && rest == Rest(b);
+
+        // The number of "F (no sounds) 2" says nothing, unless there is an "F 2".
+        string Rest(string option) => Words(SoundWord().Replace(Words(option), match => match.Groups["number"].Value is { Length: > 0 } number &&
+            options.Exists(other => !HasSoundWord(other) && Words(other).EndsWith(number, StringComparison.Ordinal)) ? number : " "));
+    }
+
+    private static bool HasSoundWord(string option) => SoundWord().IsMatch(Words(option));
+
+    private static string Words(string name) => Between().Replace(name, " ").Trim().ToLowerInvariant();
 
     /// <summary>
     /// Options that are several versions of each role: "Bottom", "Top x1", "Top x2" are two people, and "Slow TOP", "Slow BOTTOM", "Fast TOP",
@@ -604,7 +627,9 @@ internal static partial class RoleGuess
         PairAnimation Of(string? part, string id, List<(string Option, string Role, string Version)> from) => Make(mod, part, id, [.. roles.Select(name =>
         {
             var role = Role(mod, name, key);
-            role.Options[group.Name] = [.. from.Where(each => each.Role == name).Select(each => each.Option)];
+            // "Top no sounds" is an animation of its own here, and also a version of "Top".
+            role.Options[group.Name] = [.. from.Where(each => each.Role == name).Select(each => each.Option)
+                .SelectMany(option => HasSoundWord(option) ? [option] : options.Where(other => other == option || OnlySounds(option, other, options))).Distinct()];
             return role;
         })]);
     }

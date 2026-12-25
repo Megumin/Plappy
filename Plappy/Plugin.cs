@@ -44,6 +44,7 @@ public sealed class Plugin : IDalamudPlugin
         (this.pi, this.commands, this.framework, this.notifications, this.log) = (pi, commands, framework, notifications, log);
         var config = pi.GetPluginConfig() as Configuration ?? new Configuration();
         var folder = pi.ConfigDirectory.FullName;
+        SilentSound.Folder = folder;
         void Save() => pi.SavePluginConfig(config);
 
         var store = new LibraryStore(Path.Combine(folder, "library.json"));
@@ -79,9 +80,9 @@ public sealed class Plugin : IDalamudPlugin
         pi.UiBuilder.OpenConfigUi += settings.Toggle;
 
         penumbra.LibraryChanged += mods.Changed;
-        mods.Scanned += found =>
+        mods.Scanned += (found, words) =>
         {
-            store.SetFound(found);
+            store.SetFound(found, words);
             wires.Forget();
         };
         penumbra.FolderRenamed += (from, to) => framework.RunOnFrameworkThread(() =>

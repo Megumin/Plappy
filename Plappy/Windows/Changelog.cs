@@ -13,6 +13,19 @@ internal static class Changelog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        new("1.0.2",
+        [
+            Highlight("A new All animations view lists every animation in one place. Search switches to it and also finds animations by their Penumbra folder, the mod's folder and the names of its options."),
+            Highlight("Big animation packs no longer lose animations: everything in them is listed, and emotes that don't pair up become animations of their own."),
+            Highlight("New setting: Mute the animation's sounds. Only you hear the silence: sync plugins don't send it to others."),
+            Highlight("DPS speed control and the climax work during Plappy animations. This needs the latest Slappy & Grabby; with older versions they work from about 5 seconds in."),
+            Entry("The option you have enabled in your Penumbra collection is played, including a version without sounds."),
+            Entry("A one-shot emote, such as a clap, rejoins the animation in step when it ends."),
+            Entry("Switching to another looping emote no longer interrupts Plappy."),
+            Entry("Fixed: With Simple Heels, your height built up after sitting or sitting on the ground."),
+            Entry("Fixed: With Simple Heels, offsets could grow without limit. They now stay within 4 m up or down, and 8 m to the side."),
+            Entry("Fixed: Saved positions didn't use the pose's shoe height. Positions saved in 1.0.1 while sitting in heels now come back lower by the shoe height."),
+        ]),
         new("1.0.1",
         [
             Highlight("Many more partner animations are found: Plappy now goes by your Penumbra folders too (2P, 3P and so on), not only by the mods' names. Set yours under Partner folders in the settings."),

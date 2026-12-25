@@ -16,6 +16,9 @@ internal sealed unsafe partial class Director
     private (string Id, int Role, Placement Host)? entry;
     // Waits for the emote it goes on.
     private Placement? savedOffset;
+    // What is on you, and whether it has to go on again: Simple Heels took it off with the emote you come back from.
+    private (Vector3 Offset, float Turn)? lastOffset;
+    private bool offsetAgain;
     private Placement? ownSpot;
     private Placement givenSpot;
     private bool moving;
@@ -54,7 +57,7 @@ internal sealed unsafe partial class Director
         savedOffset = null;
         moving = true;
         movedTo = (at, yaw, offset, turn);
-        heels.Put(offset, turn);
+        PutOffset(offset, turn);
     }
 
     public void MoveDone()
@@ -72,7 +75,7 @@ internal sealed unsafe partial class Director
         moving = false;
         savedOffset = null;
         if (!Joined || !config.LineUp)
-            heels.Clear();
+            TakeOffset(true);
         if (Joined && Stage.Place(player.At(0), out var yaw) is { } at)
         {
             var (offset, turn) = config.LineUp ? LineUp.Shift(player.At(0)->GameObject.Position, player.At(0)->GameObject.Rotation, at, yaw) : default;
@@ -110,8 +113,8 @@ internal sealed unsafe partial class Director
         else
         {
             // As the game has it, so what was set with Simple Heels' own window counts too.
-            Vector3 offset = player.At(0)->GameObject.DrawOffset;
-            place = new Placement(offset.X, offset.Y - heels.OwnHeight, offset.Z, LineUp.Wrap(yaw - player.At(0)->GameObject.Rotation) * 180 / MathF.PI);
+            var offset = LineUp.Clamp((Vector3)player.At(0)->GameObject.DrawOffset - new Vector3(0, ShoeHeight(), 0));
+            place = new Placement(offset.X, offset.Y, offset.Z, LineUp.Wrap(yaw - player.At(0)->GameObject.Rotation) * 180 / MathF.PI);
         }
         library.Edit(playing.Id, note => (Joined ? note.Spots : note.Offsets)[playing.Role] = place);
         library.Save();
@@ -130,7 +133,8 @@ internal sealed unsafe partial class Director
         entry = null;
         savedOffset = ownSpot = null;
         givenSpot = default;
-        moving = false;
+        lastOffset = null;
+        moving = offsetAgain = false;
     }
 
     /// <summary>An animation of the library begins, alone or with you as the one who starts it.</summary>
@@ -156,9 +160,30 @@ internal sealed unsafe partial class Director
     /// <summary>Puts the saved offset on once you are in the emote: Simple Heels takes it off with another one.</summary>
     private void PutSaved(Participant you)
     {
-        if (savedOffset is not { } place || you.State != Readiness.Ready || !heels.Ready || !Wanted(you) || !Movable(player.At(0)))
+        if (savedOffset == null && !offsetAgain || you.State != Readiness.Ready || !heels.Ready || !Wanted(you) || !Movable(player.At(0)))
             return;
+        offsetAgain = false;
+        if (savedOffset is not { } place)
+        {
+            if (lastOffset is { } last)
+                PutOffset(last.Offset, last.Turn);
+            return;
+        }
         savedOffset = null;
-        heels.Put(new Vector3(place.Left, place.Up + heels.OwnHeight, place.Forward), place.Turn);
+        PutOffset(LineUp.Clamp(new Vector3(place.Left, place.Up, place.Forward)) + new Vector3(0, ShoeHeight(), 0), place.Turn);
+    }
+
+    private void PutOffset(Vector3 offset, float turn)
+    {
+        lastOffset = (offset, turn);
+        log.Debug($"To Simple Heels: {heels.Put(offset, turn)}");
+    }
+
+    /// <summary>Takes Plappy's offset off you, or <paramref name="any"/> there is.</summary>
+    private void TakeOffset(bool any = false)
+    {
+        lastOffset = null;
+        if (any || heels.Set)
+            log.Debug($"To Simple Heels: {heels.Clear()}");
     }
 }

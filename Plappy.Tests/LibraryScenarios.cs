@@ -58,8 +58,12 @@ internal static class LibraryScenarios
             { "FileVersion": 4, "Name": "Doggy", "Groups": [ { "Name": "{{group}}", "Type": "Multi", "Options": [
               {{string.Join(", ", options.Select((name, i) => $$"""{ "Name": "{{name}}", "Files": { {{Pap("emote/j_pose01_loop", $"{i}.pap")}} } }"""))}} ] } ] }
             """)).Single().Roles.Select(role => $"{role.Name}={string.Join('+', role.Options[group])}"));
-        Same("Partner F=F|Partner M=M", Roles("Actors", "F", "M", "M (no sounds)", "F (no sounds) 2"), "a group of actors, the same role without sounds left out");
-        Same("Partner F=F|Partner M=M", Roles("Animations (Ground Sitting Idle 1)", "F", "M", "F (no sounds)"), "options that only name a sex");
+        Same("Partner F=F+F (no sounds) 2|Partner M=M+M (no sounds)", Roles("Actors", "F", "M", "M (no sounds)", "F (no sounds) 2"), "a group of actors, the same role without sounds a version of it");
+        Same("Partner F=F+F (no sounds)|Partner M=M", Roles("Animations (Ground Sitting Idle 1)", "F", "M", "F (no sounds)"), "options that only name a sex");
+        foreach (var marker in new[] { "[No Sound]", "no sfx", "- NoSFX", "silent", "(Muted)", "without sound", "w/o sounds", "(sound off)", "with sounds" })
+            Same($"Partner F=F|Partner M=M+M {marker}", Roles("Actors", "F", "M", $"M {marker}"), $"a version marked {marker}");
+        Same("Partner F=F|Partner M=M", Roles("Actors", "F", "M", "M (slow)"), "any other version is left out as before");
+        Same("Partner F=F|Partner M=M|M 2=M 2+M (no sounds) 2", Roles("Actors", "F", "M", "M 2", "M (no sounds) 2"), "a number that another option has counts");
         Same("Taker=Taker|Giver=Giver", Roles("Actors", "Taker", "Giver"), "taker and giver");
         Same("Sitting on=Sitting on|Sat on=Sat on", Roles("Pose Toggle [Gsit1]", "Sitting on", "Sat on"), "sitting on and sat on");
 
@@ -110,6 +114,8 @@ internal static class LibraryScenarios
         Same("Pinned Sex: Slow, Pinned Sex: Fast", string.Join(", ", speeds.Select(animation => animation.Name)), "a speed each");
         Same("Top=Fast TOP|Bottom=Fast BOTTOM", Roles(speeds[1]), "with its own two options");
         Check(speeds[0].Id != speeds[1].Id, "and an id each");
+        Same("Pinned Sex: Normal: Top=Top+Top no sounds|Bottom=Bottom+Bottom no sounds, Pinned Sex: no sounds: Top=Top no sounds|Bottom=Bottom no sounds",
+            string.Join(", ", Find("Toggle", "Top", "Bottom", "Top no sounds", "Bottom no sounds").Select(animation => $"{animation.Name}: {Roles(animation)}")), "one without sounds is a version, and stays an animation of its own");
         Same("Top=Miqo F Top+Roe M Top|Bottom=Miqo F Bottom+Roe M Bottom", Roles(Find("Pose", "Miqo F Top", "Roe M Top", "Miqo F Bottom", "Roe M Bottom").Single()), "bodies are no versions to tell apart");
         Same(4, Find("Position", "Sucker Left", "Sucker Middle", "Sucker Right", "Sucked").Single().Roles.Count, "four people stay four");
         Same("Lap Pillow=Lap Pillow|Laying on Lap=Laying on Lap", Roles(Find("Pose Toggle", "Lap Pillow", "Laying on Lap").Single()), "a pillow and a head");
@@ -245,6 +251,21 @@ internal static class LibraryScenarios
         found = RoleGuess.Find(Mod($$"""{ "FileVersion": 4, "Name": "Front hug", "DefaultData": { "Files": { {{Pap("emote/pose01_loop", "1.pap")}} } } }"""));
         Check(found is [{ Paired: true, Roles.Count: 1 }], "one side of a hug still needs its partner");
         Same(0, RoleGuess.Find(Mod("""{ "FileVersion": 4, "Name": "Dress", "DefaultData": { "Files": { "chara/equipment/e0001/model/c0101e0001_top.mdl": "a.mdl" } } }""")).Count, "a gear mod");
+        found = RoleGuess.Find(Mod($$"""
+            { "FileVersion": 4, "Name": "Idle Pack", "DefaultData": { "Files": { {{string.Join(", ", Enumerable.Range(1, 40).Select(i => Pap($"emote/loop_emot{i:00}", $"{i}.pap")))}}, {{Pap("emote/j_pose01_start", "s.pap")}} } } }
+            """));
+        Check(found.Count == 40 && found.TrueForAll(animation => animation is { Paired: false, Roles.Count: 1 }), "every emote of a big pack, but not one it only has the start of");
+
+        // Two by two up to a limit, and what is left over on its own.
+        foreach (var (count, people) in new[] { (35, 0), (36, 2), (35, 2), (5, 0) })
+        {
+            var emotes = Enumerable.Range(1, count).Select(i => $"emote/loop_emot{i:00}").ToList();
+            found = RoleGuess.Find(Mod($$"""{ "FileVersion": 4, "Name": "Couple Pack", "DefaultData": { "Files": { {{string.Join(", ", emotes.Select(key => Pap(key, key[^2..] + ".pap")))}} } } }"""), people == 0 ? null : new PeopleHint(true, people));
+            var covered = found.SelectMany(animation => animation.Roles.SelectMany(role => role.Variants.Append(role.Key)).Distinct()).Order(StringComparer.Ordinal);
+            Check(covered.SequenceEqual(emotes), $"{count} emotes for {people}: none is lost, and none is there twice");
+            Check(found.Exists(animation => animation.Paired) && found.TrueForAll(animation => animation.Paired == animation.Roles.Count > 1), $"{count} emotes for {people}: the ones left over go to the others");
+            Same(found.Count, found.Select(animation => animation.Id).Distinct().Count(), $"{count} emotes for {people}: an id each");
+        }
         Same(null, ModData.Read("Old", System.Text.Json.JsonDocument.Parse("""{ "FileVersion": 3 }""").RootElement), "an older layout");
     }
 
@@ -277,6 +298,58 @@ internal static class LibraryScenarios
         Same(null, OptionPick.Files(mod, @"C:\M", new AnimRole { Key = "emote/kiss" }, miqoF, null, null), "an emote the mod hasn't");
     }
 
+    /// <summary>What is on in the user's collection against what the options are called.</summary>
+    public static void InTheCollection()
+    {
+        const string Key = "emote/hug";
+        string Option(string name, int priority = 0) => $$"""{ "Name": "{{name}}", "Priority": {{priority}}, "Files": { {{Pap(Key, name + ".pap")}} } }""";
+        string Group(string name, string type, int priority, params string[] options) =>
+            $$"""{ "Name": "{{name}}", "Type": "{{type}}", "Priority": {{priority}}, "Options": [ {{string.Join(", ", options)}} ] }""";
+        ModData Of(string always, params string[] groups) => Mod($$"""{ "FileVersion": 4, "Name": "Hug", "DefaultData": { "Files": { {{always}} } }, "Groups": [ {{string.Join(", ", groups)}} ] }""");
+        string Plays(ModData mod, string race, string? partner, AnimRole? role, params (string Group, string[] Options)[] on) =>
+            Path.GetFileNameWithoutExtension(OptionPick.Files(mod, @"C:\M", role ?? new AnimRole { Key = Key }, Race.Of(race)!, partner == null ? null : Race.Of(partner),
+                on.Length == 0 ? null : on.ToDictionary(pick => pick.Group, pick => pick.Options.ToList()))!.Main);
+
+        const string MiqoF = "c0801", RoeM = "c0901", RoeF = "c1001", ElezenF = "c0601", HyurM = "c0101";
+        var bodies = Of("", Group("Pose", "Single", 0, Option("Anyone"), Option("Miqo F"), Option("Roe M")));
+        Same("Miqo F", Plays(bodies, MiqoF, null, null), "by name when the mod isn't on");
+        Same("Anyone", Plays(bodies, MiqoF, null, null, ("Pose", ["Anyone"])), "the one that is on, over a name that fits");
+        Same("Roe M", Plays(bodies, RoeM, null, null, ("Pose", ["Miqo F"])), "not one for another body: a partner gets their own");
+        Same("Anyone", Plays(bodies, ElezenF, null, null, ("Pose", ["Roe M"])), "nor when none is for theirs");
+
+        var pairs = Of("", Group("Pose", "Single", 0, Option("Miqo F with Standard M"), Option("Miqo F with Big M")));
+        Same("Miqo F with Standard M", Plays(pairs, MiqoF, HyurM, null, ("Pose", ["Miqo F with Big M"])), "a name for another partner");
+        Same("Miqo F with Big M", Plays(pairs, MiqoF, RoeM, null, ("Pose", ["Miqo F with Big M"])), "and for this one");
+
+        var speeds = Of("", Group("Speed", "Single", 0, Option("Slow"), Option("Normal"), Option("Fast")));
+        foreach (var race in (string[])[MiqoF, ElezenF, RoeF])
+            foreach (var speed in (string[])["Slow", "Normal", "Fast"])
+                Same(speed, Plays(speeds, race, null, null, ("Speed", [speed])), $"{race}: a speed is no size");
+
+        Same("Disabled", Plays(Of("", Group("Sway", "Single", 0, Option("Full"), Option("Disabled"))), MiqoF, null, null, ("Sway", ["Disabled"])), "one called off that has the clip");
+        var two = Of("", Group("A", "Single", 0, Option("One")), Group("B", "Single", 5, Option("Two")), Group("C", "Multi", 1, Option("Three"), Option("Four", 2)));
+        Same("Two", Plays(two, MiqoF, null, null, ("A", ["One"]), ("B", ["Two"]), ("C", ["Three"])), "of several on, the one Penumbra plays");
+        Same("Four", Plays(two, MiqoF, null, null, ("A", ["One"]), ("B", []), ("C", ["Three", "Four"])), "also in one group");
+
+        var always = Of(Pap(Key, "always.pap"), Group("Variant", "Multi", 0, Option("Miqo F")));
+        Same("always", Plays(always, MiqoF, null, null, ("Variant", [])), "an option that is off doesn't go before what is always on");
+        Same("Miqo F", Plays(always, MiqoF, null, null, ("Variant", ["Miqo F"])), "and does when it is on");
+
+        var role = new AnimRole { Key = Key };
+        role.Options["Pose"] = ["Roe M"];
+        Same("Roe M", Plays(bodies, MiqoF, null, role, ("Pose", ["Anyone"])), "a fixed one goes before all");
+        role.Options["Pose"] = ["Anyone", "Roe M"];
+        Same("Anyone", Plays(bodies, RoeM, null, role, ("Pose", ["Anyone"])), "of a role's versions, the one that is on");
+
+        // A role's version without sounds is pinned with it; neither name fits a body of the other sex.
+        role.Options["Pose"] = ["M", "M (no sounds)"];
+        foreach (var type in (string[])["Single", "Multi"])
+            foreach (var options in (string[][])[["M", "M (no sounds)", "F"], ["M (no sounds)", "M", "F"]])
+                foreach (var race in (string[])[MiqoF, HyurM])
+                    foreach (var on in role.Options["Pose"])
+                        Same(on, Plays(Of("", Group("Pose", type, 0, [.. options.Select(name => Option(name))])), race, null, role, ("Pose", [on])), $"{type}, {options[0]} first, {race}: the twin that is on");
+    }
+
     public static void Store()
     {
         var folder = Directory.CreateTempSubdirectory("plappy-tests").FullName;
@@ -307,8 +380,10 @@ internal static class LibraryScenarios
             Same("Hug|a", again.View(LibraryView.Category, category.Id, "").Single().Id, "category view");
             Same("Hug|a", again.View(LibraryView.Pairs, null, "hug TOP").Single().Id, "search over names and roles");
             Same("Idle|a", again.View(LibraryView.Others, null, "").Single().Id, "a solo idle under the others");
+            Same("Hug, Idle, Mine", string.Join(", ", again.View(LibraryView.All, null, "").Select(animation => animation.Name)), "all of them in one view: partner, solo and made");
             again.Edit("Hug|a", note => note.Hidden = true);
             Same(1, again.View(LibraryView.Hidden, null, "").Count, "hidden");
+            Same("Idle, Mine", string.Join(", ", again.View(LibraryView.All, null, "").Select(animation => animation.Name)), "all of them but the hidden ones");
             Same(0, again.View(LibraryView.Favourites, null, "").Count, "hidden everywhere else");
             again.RemoveCategory(category.Id);
             Same(0, again.Note("Hug|a")!.Categories.Count, "a removed category leaves its animations");
@@ -322,6 +397,37 @@ internal static class LibraryScenarios
         {
             Directory.Delete(folder, true);
         }
+        Search();
+    }
+
+    /// <summary>What a search finds, over the views and by more than the names.</summary>
+    private static void Search()
+    {
+        var pack = Mod($$"""
+            { "FileVersion": 4, "Name": "Pack", "DefaultData": { "Files": { {{Pap("emote/loop_emot03", "3.pap")}} } }, "Groups": [
+              { "Name": "Mood", "Type": "Single", "Options": [
+                { "Name": "Sleepy", "Files": { {{Pap("emote/loop_emot01", "1.pap")}} } }, { "Name": "Cheerful", "Files": { {{Pap("emote/loop_emot02", "2.pap")}} } } ] },
+              { "Name": "Extras", "Type": "Combining", "Options": [ { "Name": "Blink" } ], "Containers": [ { "Files": {} }, { "Files": { {{Pap("emote/loop_emot03", "4.pap")}} } } ] } ] }
+            """) with { Folder = "pack-folder-7" };
+        var duo = OneGroup("Duo", "I want to be", "emote/j_pose01_loop", "Slow Top", "Slow Bottom", "Fast Top", "Fast Bottom") with { Folder = "Duo" };
+        // Never saved.
+        var store = new LibraryStore("unused.json");
+        store.SetFound([.. RoleGuess.Find(pack), .. RoleGuess.Find(duo)], new Dictionary<string, ModWords>(StringComparer.OrdinalIgnoreCase)
+        {
+            [pack.Folder] = ModWords.Of(pack, "Animations/Solo Idles/Pack"), [duo.Folder] = ModWords.Of(duo, "Animations/Couples/Duo"),
+        });
+        string Found(string search, LibraryView view = LibraryView.All) => string.Join(", ", store.View(view, null, search).Select(animation => animation.Name));
+
+        Same("Duo: Fast, Duo: Slow, Pack: Loop emot01, Pack: Loop emot02, Pack: Loop emot03", Found("animations"), "a search in all of them finds the partner ones and the others");
+        Same("Duo: Fast, Duo: Slow", Found("animations", LibraryView.Pairs), "in another view only its own");
+        Same("Pack: Loop emot01, Pack: Loop emot02, Pack: Loop emot03", Found("solo IDLES"), "by the folder in Penumbra's mod list");
+        Same("Duo: Fast, Duo: Slow", Found("couples/duo"), "also as a path");
+        Same(3, store.View(LibraryView.All, null, "pack-folder").Count, "by the mod's folder on disk");
+        Same("Pack: Loop emot01", Found("sleepy"), "by an option, only the emotes in it");
+        Same("Pack: Loop emot01, Pack: Loop emot02", Found("mood"), "by a group");
+        Same("Pack: Loop emot03", Found("blink"), "by a combining group's option");
+        Same("Duo: Slow", Found("slow"), "not by an option picked for another animation");
+        Same("", Found("couples sleepy"), "every word has to fit");
     }
 
     public static void Links()

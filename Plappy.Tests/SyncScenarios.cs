@@ -151,6 +151,207 @@ internal static class SyncScenarios
         Same((0, 9.0), Phase.Round(9, 0), "a loop has none");
     }
 
+    public static void Speeds()
+    {
+        // 60 fps on a 4 s loop, two actors on one screen; from 2 s to 5 s it goes at another speed.
+        foreach (var during in new[] { 2f, .5f, 4f, 0f })
+        {
+            ClipPace[] paces = [new(), new()];
+            var times = new[] { 0f, 1f };
+            float[] leads = [0, 1];
+            var jump = 0f;
+            for (var frame = 1; frame <= 600; frame++)
+            {
+                var elapsed = frame / 60.0;
+                var speed = elapsed is > 2 and <= 5 ? during : 1;
+                for (var i = 0; i < 2; i++)
+                {
+                    times[i] = (times[i] + speed / 60) % 4;
+                    if (paces[i].Next([(times[i], speed)], elapsed, leads[i], 4, true) is { } target)
+                        jump = Math.Max(jump, Math.Abs(Phase.Error(times[i], target, 4, true)));
+                }
+            }
+            Check(jump < 1e-3f, $"at {during}x: left alone, and no jump once it is over ({jump} s)");
+            Near(1, Phase.Error(times[0], times[1], 4, true), 1e-3f, $"at {during}x: the two are still in step");
+        }
+
+        var pace = new ClipPace();
+        Near(2.5f, pace.Next([(1, 1)], 2.5, 0, 4, true) ?? -1, 1e-5f, "at its own speed it goes by the clock");
+        Check(pace.Next([(1, 0)], 3, 0, 4, true) == null && pace.Frozen, "stopped by another plugin: left there");
+        Check(pace.Next([(1, 1)], 7.5, 0, 4, true) == 1 && !pace.Frozen, "it goes on from where it stood");
+        Near(2, pace.Next([(0, 1)], 8.5, 0, 4, true) ?? -1, 1e-5f, "started over after that, it goes back into step");
+        Check(pace.Next([(3, 1), (2, 1.5f)], 9, 0, 4, true) == null, "one of two that fade into each other is enough");
+        Near(2, pace.Next([(3, 1), (2, 1)], 9, 0, 4, true) ?? -1, 1e-5f, "and that one is followed");
+        Near(3, pace.Next([], 10, 0, 4, true) ?? -1, 1e-5f, "one that has faded out is no reason to stop");
+        var once = new ClipPace();
+        once.Next([(1.5f, 2)], 1, 0, 2, false);
+        once.Next([(1.6f, 1)], 1.1, 0, 2, false);
+        Near(2, once.Next([(2, 1)], 5, 0, 2, false) ?? -1, 1e-5f, "one that plays once stays on its end");
+    }
+
+    public static void Climax()
+    {
+        // Slappy's sequence on a 4 s loop, the second one half a second ahead: faster, then stopped and moved by hand to one time for both, then slow,
+        // then as before. Whichever is asked first.
+        foreach (var first in new[] { 0, 1 })
+        {
+            ClipPace[] paces = [new(), new()];
+            float[] leads = [0, .5f], times = [0, .5f];
+            var touched = false;
+            for (var frame = 1; frame <= 1200; frame++)
+            {
+                var elapsed = frame / 60.0;
+                var speed = elapsed switch { <= 3 => 1, <= 6 => 1.7f, <= 12 => 0, <= 15 => .75f, _ => 1 };
+                var before = times[first];
+                for (var i = 0; i < 2; i++)
+                    times[i] = speed == 0 ? 3.2f + .1f * MathF.Sin(frame * .1f) : (times[i] + speed / 60) % 4;
+                foreach (var i in new[] { first, 1 - first })
+                {
+                    var other = paces[1 - i];
+                    var target = paces[i].Next([(times[i], speed)], elapsed, leads[i], 4, true, other.Paced ? null : other);
+                    touched |= target != null && speed != 1;
+                    if (speed == 0)
+                        Check(target == null && paces[i] is { Paced: true, Frozen: true }, $"left alone while it is held, at {elapsed:0.00} s");
+                    if (target is not { } to)
+                        continue;
+                    if (elapsed > 15 && i == first)
+                        Check(Math.Abs(Phase.Error(times[i], to, 4, true)) < 1e-3f, $"the first goes on from where it is, at {elapsed:0.00} s");
+                    times[i] = to;
+                }
+                if (elapsed is <= 6 or > 15)
+                    Near(.5f, Phase.Error(times[0], times[1], 4, true), 1e-3f, $"the lead is there at {elapsed:0.00} s, {first} first");
+            }
+            Check(!touched, "nothing moves a clip that isn't at its own speed");
+        }
+
+        // One alone at another speed: the other one kept the time.
+        var (kept, went) = (new ClipPace(), new ClipPace());
+        went.Next([(3, 2)], 2, 0, 4, true, kept);
+        Near(2.5f, went.Next([(3.5f, 1)], 2.5, 0, 4, true, kept) ?? -1, 1e-5f, "back to the one who stayed in time");
+
+        // Back from another emote while it is held.
+        went.Join(kept);
+        Check(went.Next([(3.2f, 0)], 3, .5f, 4, true) == null && went is { Joins: true, Frozen: true }, "nobody joins in while it is held");
+        Near(0, went.Next([(3.2f, 1)], 3.5, .5f, 4, true) ?? -1, 1e-5f, "but right after, with their lead");
+    }
+
+    public static void Returns()
+    {
+        // The other one plays an 8 s loop, from 2 s on at another speed; whoever left at 1 s comes back at 6 s with a 4 s loop, from its first frame.
+        foreach (var during in new[] { 1f, 2f, .5f, 3f })
+        {
+            var (stayed, left) = (new ClipPace(), new ClipPace());
+            var (theirs, own) = (0f, 0f);
+            for (var frame = 1; frame <= 720; frame++)
+            {
+                var elapsed = frame / 60.0;
+                var speed = elapsed is > 2 and <= 9 ? during : 1;
+                theirs = (theirs + speed / 60) % 8;
+                theirs = stayed.Next([(theirs, speed)], elapsed, 0, 8, true) ?? theirs;
+                if (elapsed is > 1 and <= 6)
+                {
+                    left.Join(stayed);
+                    own = 0;
+                    continue;
+                }
+                own = (own + speed / 60) % 4;
+                own = left.Next([(own, speed)], elapsed, 0, 4, true) ?? own;
+                if (elapsed > 6)
+                    Check(Math.Abs(Phase.Error(own, theirs, 4, true)) < Phase.Tolerance, $"back at {during}x: in step after {elapsed:0.00} s, {own} and {theirs}");
+            }
+        }
+    }
+
+    public static void Detours()
+    {
+        // What they are in, for how long: a loop of their own, nothing, or an emote that plays once. When they come back, or -1.
+        static long Back(bool stay, params (char In, int For)[] parts)
+        {
+            var detour = new Detour(stay);
+            long now = 0;
+            foreach (var (what, length) in parts)
+                for (var end = now + length; now < end; now += 10)
+                    if (detour.Over(what == 'l', what == 'i', now))
+                        return now;
+            return -1;
+        }
+        Same(3500L, Back(false, ('o', 3000), ('i', 5000)), "after an emote that plays once, a moment later");
+        Same(3500L, Back(false, ('l', 200), ('o', 2800), ('i', 5000)), "also when the loop before it is told for a moment");
+        Same(5800L, Back(false, ('o', 3000), ('i', 300), ('o', 2000), ('i', 5000)), "after the second of two");
+        Same(-1L, Back(false, ('o', 1000), ('l', 8000), ('i', 9000)), "never after another loop or pose");
+        Same(-1L, Back(false, ('o', 60_000)), "nor while it plays");
+        Same(-1L, Back(true, ('i', 9000)), "nor out of what another plugin plays on them");
+
+        // What the game goes back to after an emote that plays once, keys from its ActionTimeline sheet.
+        foreach (var key in (string[])["normal/idle", "battle/idle", "emote/pose03_loop", "ornament/idle", "ornament_sp/m6001/onm_pose02_loop", "battle/idle_rrp", "battle/style1/idle"])
+        {
+            Check(Detour.Rests(key, false), $"{key} is where the game goes back to");
+            var detour = new Detour(false);
+            long now = 0, back = -1;
+            for (; now < 8000 && back < 0; now += 10)
+                if (detour.Over(false, now >= 3000 && Detour.Rests(key, true), now))
+                    back = now;
+            Same(3500L, back, $"back after an emote that plays once, out of {key}");
+        }
+        Check(Detour.Rests("normal/idle_inactive2", true) && Detour.Rests("ornament/o_idle", true) && Detour.Rests("gather/idle_sub", true), "any idle in the normal mode");
+        Check(!Detour.Rests("normal/idle_inactive2", false), "but not in another");
+        foreach (var key in (string?[])["emote/clap", "emote/sit", "emote/pose03_start", "ornament/walk", "ornament_sp/m6001/onm_pose01_start", "ornament_sp/m6001/onm_sp01", "emote/kiss_idle_lp", null])
+            Check(!Detour.Rests(key, true), $"{key ?? "nothing known"} is no idle");
+    }
+
+    public static void Starts()
+    {
+        // A clip just put on has no speed for a frame, three seconds late.
+        var late = new ClipPace();
+        Check(late.Next([(0, 0)], 3, 0, 4, true) == null && late is { Paced: false, Frozen: false }, "a clip just put on isn't taken for a hold");
+        Near(3 + 1 / 60f, late.Next([(1 / 60f, 1)], 3 + 1 / 60.0, 0, 4, true) ?? -1, 1e-4f, "and it goes by the clock, not late");
+        Check(late.Next([(3.1f, 0)], 3.1, 0, 4, true) == null && late.Frozen, "once it ran, a stop is a hold");
+    }
+
+    public static void Redraws()
+    {
+        // Two actors at 150% on a 4 s loop, one second apart; the second is drawn again at 5 s and its clip starts over, at no speed for a frame.
+        foreach (var joins in new[] { true, false })
+        {
+            ClipPace[] paces = [new(), new()];
+            float[] leads = [0, 1], times = [0, 1];
+            for (var frame = 1; frame <= 600; frame++)
+            {
+                var elapsed = frame / 60.0;
+                var speed = elapsed > 2 ? 1.5f : 1;
+                for (var i = 0; i < 2; i++)
+                {
+                    var now = speed;
+                    if (i == 1 && frame == 300)
+                    {
+                        (times[1], now) = (0, 0);
+                        // As the stage does when the body is back.
+                        if (joins)
+                            paces[1].Join(paces[0]);
+                    }
+                    else
+                        times[i] = (times[i] + speed / 60) % 4;
+                    if (paces[i].Next([(times[i], now)], elapsed, leads[i], 4, true) is { } target)
+                        times[i] = target;
+                }
+            }
+            var error = Math.Abs(Phase.Error(times[0] + 1, times[1], 4, true));
+            Check(joins ? error < 1e-3f : error > Phase.Tolerance, joins ? $"back in step after the redraw ({error} s off)" : $"without joining in, out of step ({error} s off)");
+        }
+    }
+
+    public static void SlowOnce()
+    {
+        var once = new ClipPace();
+        Check(once.Next([(.5f, 1)], .5, 0, 2, false) != null && !once.Unfinished(2), "at its own speed it ends with the clock");
+        once.Next([(1, .5f)], 1.5, 0, 2, false);
+        Check(once.Unfinished(2), "slowed down, it isn't over when its length has passed");
+        once.Next([(1.8f, .5f)], 3, 0, 2, false);
+        Check(once.Unfinished(2), "nor near its end");
+        once.Next([(2, .5f)], 3.5, 0, 2, false);
+        Check(!once.Unfinished(2), "but once it is there");
+    }
+
     /// <summary>
     /// A game that draws you turned by a part of the asked degrees and moves you along a forward of its own, <paramref name="late"/> ms after it was
     /// asked. For the first half second you both turn, by <paramref name="turning"/> and <paramref name="hostTurning"/>, as an emote does it. Run
@@ -168,7 +369,7 @@ internal static class SyncScenarios
             var shown = asked.Last(ask => ask.When == long.MinValue || takes && ask.When + late <= now);
             var drawnYaw = faces + shown.Turn * gain * MathF.PI / 180;
             var at = start + Vector3.Transform(shown.Offset, Quaternion.CreateFromAxisAngle(Vector3.UnitY, forward + faces - yaw));
-            var step = solver.Next(at, drawnYaw, faces, target, hostFaces, now);
+            var step = solver.Next(start, at, drawnYaw, faces, target, hostFaces, now);
             if (step == LineUpStep.Send)
                 asked.Add((now, solver.Turn, solver.Offset));
             if (step == LineUpStep.Failed || now > 6000)
@@ -199,6 +400,57 @@ internal static class SyncScenarios
         var other = LineUp.Spot(spot.At, spot.Yaw, second.From(first));
         var direct = LineUp.Spot(new Vector3(4, 1, -2), .6f, second);
         Check(Vector3.Distance(other.At, direct.At) < 1e-4f && Math.Abs(LineUp.Wrap(other.Yaw - direct.Yaw)) < 1e-4f, "the same spots whoever starts");
+    }
+
+    /// <summary>
+    /// Simple Heels as measured (the offset goes along with the way you are drawn), taking the offset off every <paramref name="every"/> ms, as
+    /// with another emote.
+    /// </summary>
+    private static (Vector3 Offset, float Highest, float Farthest, float Off, LineUpStep End) Dropped(LineUp solver, Vector3 stands, float rotation, Vector3 target, float targetYaw,
+        int every, int drops)
+    {
+        var (on, turn) = (solver.Offset, solver.Turn);
+        var (highest, farthest) = (0f, 0f);
+        for (long now = 0; ; now += 16)
+        {
+            if (now > 0 && now % every == 0 && now / every <= drops)
+                (on, turn) = (Vector3.Zero, 0);
+            var yaw = rotation + turn * MathF.PI / 180;
+            var at = stands + Vector3.Transform(on, Quaternion.CreateFromAxisAngle(Vector3.UnitY, yaw));
+            var step = solver.Next(stands, at, yaw, rotation, target, targetYaw, now);
+            if (step == LineUpStep.Send)
+                (on, turn) = (solver.Offset, solver.Turn);
+            highest = Math.Max(highest, Math.Abs(solver.Offset.Y));
+            farthest = Math.Max(farthest, new Vector2(solver.Offset.X, solver.Offset.Z).Length());
+            if (step == LineUpStep.Failed || now > every * (drops + 3))
+                return (solver.Offset, highest, farthest, Vector3.Distance(at, target), step);
+        }
+    }
+
+    public static void Heights()
+    {
+        var (stands, target) = (new Vector3(3, 10, 1), new Vector3(3.6f, 10.4f, 1.8f));
+        var (offset, highest, farthest, off, end) = Dropped(new LineUp(), stands, .7f, target, .7f, 800, 10);
+        Check(end == LineUpStep.Done && off <= LineUp.Tolerance, $"taken off ten times: {end}, {off} m off");
+        Near(.4f, offset.Y, 1e-4f, "up is where the spot is from where you stand");
+        Check(highest < .4001f && farthest < 1.01f, $"nothing adds up: {highest} m up and {farthest} m aside at most");
+        foreach (var every in new[] { 112, 208, 400 })
+        {
+            (_, highest, _, off, end) = Dropped(new LineUp(), stands, .7f, target, .7f + MathF.PI, every, 8);
+            Check(highest < .4001f, $"turned as well, taken off every {every} ms: {highest} m up at most ({end}, {off} m off)");
+        }
+        (offset, _, _, off, end) = Dropped(new LineUp(new Vector3(.2f, 3, .1f), 20), stands, .7f, target, .7f, 800, 0);
+        Check(end == LineUpStep.Done && off <= LineUp.Tolerance && Math.Abs(offset.Y - .4f) < 1e-4f, $"from a wrong height it comes back down: {end}, {off} m off");
+    }
+
+    public static void Clamps()
+    {
+        Same(new Vector3(.3f, -.1f, 1.5f), LineUp.Clamp(new Vector3(.3f, -.1f, 1.5f)), "a sane offset stays as it is");
+        Same(new Vector3(0, LineUp.Reach, 0), LineUp.Clamp(new Vector3(0, 3000, 0)), "3000 m up");
+        Same(new Vector3(0, -LineUp.Reach, 0), LineUp.Clamp(new Vector3(0, -3000, 0)), "and down");
+        var side = LineUp.Clamp(new Vector3(30, 0, -40));
+        Check(Vector3.Distance(side, new Vector3(.6f, 0, -.8f) * 2 * LineUp.Reach) < 1e-4f, $"far aside, the same way: {side}");
+        Same(Vector3.Zero, LineUp.Clamp(new Vector3(float.NaN, float.PositiveInfinity, float.NegativeInfinity)), "no numbers at all");
     }
 
     public static void Places()

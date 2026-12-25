@@ -74,11 +74,28 @@ internal sealed class LineUp(Vector3 offset = default, float turnedBy = 0)
     public static (Vector3 At, float Yaw) Spot(Vector3 host, float hostYaw, Placement place) =>
         (host + Vector3.Transform(new Vector3(place.Left, place.Up, place.Forward), Quaternion.CreateFromAxisAngle(Vector3.UnitY, hostYaw)), hostYaw + place.Turn * MathF.PI / 180);
 
-    /// <summary>The next step from where you are drawn now. <paramref name="rotation"/> is the way the game has you facing.</summary>
-    public LineUpStep Next(Vector3 at, float yaw, float rotation, Vector3 target, float targetYaw, long now)
+    /// <summary>
+    /// An offset within what anyone is moved by: the reach up and down, and twice that to the side, since someone who joined may stand as far
+    /// from their spot as the spot is from the host. A number that is none counts as 0.
+    /// </summary>
+    public static Vector3 Clamp(Vector3 offset)
+    {
+        var side = new Vector2(Finite(offset.X), Finite(offset.Z));
+        if (side.Length() is > 2 * Reach and var far)
+            side *= 2 * Reach / far;
+        return new Vector3(side.X, Math.Clamp(Finite(offset.Y), -Reach, Reach), side.Y);
+
+        static float Finite(float value) => float.IsFinite(value) ? value : 0;
+    }
+
+    /// <summary>
+    /// The next step from where you are drawn now. <paramref name="stands"/> and <paramref name="rotation"/> are where the game has you and the way
+    /// it has you facing, without the offset.
+    /// </summary>
+    public LineUpStep Next(Vector3 stands, Vector3 at, float yaw, float rotation, Vector3 target, float targetYaw, long now)
     {
         var away = target - at;
-        if (!float.IsFinite(away.X + away.Y + away.Z + yaw + rotation + targetYaw) || away.Length() > Reach)
+        if (!float.IsFinite(away.X + away.Y + away.Z + stands.X + stands.Y + stands.Z + yaw + rotation + targetYaw) || away.Length() > Reach)
             return LineUpStep.Failed;
         var turnError = Wrap(targetYaw - yaw) * 180 / MathF.PI;
         if (done && away.Length() < LooseTolerance && Math.Abs(turnError) < LooseTurnTolerance)
@@ -101,6 +118,13 @@ internal sealed class LineUp(Vector3 offset = default, float turnedBy = 0)
             return LineUpStep.Failed;
         asked = null;
         silent = 0;
+        if (Gone(stands, reading))
+        {
+            (Offset, Turn) = (default, 0);
+            (gain, forward, turned, moved) = (1, 0, null, null);
+        }
+        // Up is known without measuring. Added up from what is seen, it would grow each time Simple Heels takes the offset off.
+        Offset = Offset with { Y = target.Y - stands.Y };
         if (turned is { } turn && reading.SameFacing(turn.At) && WrapDegrees(Turn - turn.Turn) is var by && Math.Abs(by) > .05f)
         {
             var learned = (turn.Error - turnError) / by;
@@ -131,10 +155,15 @@ internal sealed class LineUp(Vector3 offset = default, float turnedBy = 0)
         }
         var step = Vector3.Transform(away, Quaternion.CreateFromAxisAngle(Vector3.UnitY, -(rotation + forward)));
         moved = (step, reading);
-        Offset += step;
+        Offset += step with { Y = 0 };
         asked = (reading, now);
         return LineUpStep.Send;
     }
+
+    /// <summary>Whether the offset isn't on you any more: Simple Heels takes it off with another emote, and what is added to it would count twice.</summary>
+    private bool Gone(Vector3 stands, Reading reading) =>
+        (new Vector2(Offset.X, Offset.Z).Length() > LooseTolerance || Math.Abs(Turn) > LooseTurnTolerance) &&
+        new Vector2(reading.At.X - stands.X, reading.At.Z - stands.Z).Length() < Tolerance && Degrees(reading.Added) < TurnTolerance;
 
     public static float Wrap(float angle)
     {

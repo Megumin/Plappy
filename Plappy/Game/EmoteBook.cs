@@ -63,6 +63,9 @@ internal sealed class EmoteBook
     /// <summary>Whether timeline <paramref name="id"/> plays the clip of <paramref name="key"/>, or the one leading into it.</summary>
     public bool Plays(ushort id, string key) => keys.TryGetValue(id, out var playing) && (playing == Played(key) || playing == AnimPaths.BaseKey(key) + "_start");
 
+    /// <summary>The key of timeline <paramref name="id"/>, or null for none.</summary>
+    public string? KeyOf(ushort id) => keys.GetValueOrDefault(id);
+
     private static string Played(string key) => key == "resident/idle" ? "normal/idle" : key;
 
     /// <summary>The emote that plays <paramref name="key"/> (its loop or the clip leading into it), 0 when none does.</summary>

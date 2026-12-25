@@ -75,8 +75,26 @@ internal sealed class Participant
     public bool Gone { get; set; }
     public bool Changed { get; set; }
 
+    /// <summary>The files last put on them, null while none are.</summary>
+    public Dictionary<string, string>? PutOn { get; set; }
+
+    /// <summary>Whether their body was gone in the last frame, as during a redraw.</summary>
+    public bool Undrawn { get; set; }
+
     /// <summary>When the timeline was last seen on them (their own emote arriving, or Plappy's).</summary>
     public long OffSince { get; set; }
+
+    /// <summary>Since when they have been seen playing it without a break; 0 before, and once it was played for them again.</summary>
+    public long ShownSince { get; set; }
+
+    /// <summary>What their body really played when it was last played for them here instead (0 for nothing).</summary>
+    public ushort Instead { get; set; }
+
+    /// <summary>The loop they were in while they played it, by the game's own account.</summary>
+    public (CharacterModes Mode, byte Param, byte Pose) Loop { get; set; }
+
+    /// <summary>What they went on to on purpose: they are left alone until that is over, or until they play it again by themselves.</summary>
+    public Detour? Detour { get; set; }
 
     public long MisplacedSince { get; set; }
 
@@ -100,6 +118,10 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
     public const long OwnTime = 1200;
     // Simple Heels needs a moment to reach the other screens before their place is corrected here.
     private const long PlaceTime = 3000;
+    // Seen this long, an animation has settled: before, the game itself goes from one pose to another on the way.
+    private const long SettleTime = 3000;
+    // A posture's own idle, on the way back to its numbered pose.
+    private static readonly string[] Sitting = ["emote/sit", "emote/jmn", "emote/bed_liedown_loop"];
 
     private readonly List<Participant> people = [];
     private long nextLook;
@@ -180,7 +202,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
                 person.State = person.Problem.Length == 0 ? Readiness.Ready : Readiness.Failed;
                 // A design may have given them another body, which loads its clips from other places.
                 if (person is { State: Readiness.Ready, OwnCollection: true, Collection: { } own } && Wanted(person, person.Files) is { } wanted)
-                    penumbra.Put(own, Tag(person), wanted);
+                    PutOn(person, own, wanted);
             }
             else if (now - person.DrawnAt > DrawLimit)
                 (person.State, person.Problem) = (Readiness.Failed, $"{person.Name} never appeared again after the redraw.");
@@ -190,17 +212,71 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
     /// <summary>Whether someone's body plays their clip, or the one leading into it: as itself, or on the ground sit.</summary>
     public bool Shows(Participant person) => player.Playing(person.Index) is var id && (book.Plays(id, person.Key) || person.Ground != null && book.Plays(id, GroundSit.Key));
 
+    /// <summary>
+    /// Looks who has gone on to something else on purpose, before anything is done about it. The game resets an animation to the standing idle or
+    /// to nothing, and a new body plays what they were in before Plappy took over. Anything else, after the animation had settled, is another
+    /// emote or pose, or another plugin's doing. After an emote that plays once they come back (<see cref="Detour"/>); whether you do now.
+    /// </summary>
+    public bool Watch(long now)
+    {
+        var back = false;
+        foreach (var person in people)
+        {
+            if (person.Index < 0 || person.State != Readiness.Ready)
+                continue;
+            if (Shows(person))
+            {
+                // Back by themselves, as after a clap while sitting, it is as settled as before: they may clap again at once.
+                if (person.ShownSince == 0 || person.OffSince != 0 && person.Detour == null)
+                    person.ShownSince = now;
+                // Not later: the game may change it a moment before the timeline.
+                if (now - person.ShownSince < SettleTime)
+                    person.Loop = player.Loop(person.Index);
+                // Played again by themselves: as back as after the detour is over.
+                back |= person.You && person.Detour != null;
+                person.Detour = null;
+                continue;
+            }
+            if (person.Detour == null && (person.ShownSince == 0 || (person.OffSince == 0 ? now : person.OffSince) - person.ShownSince < SettleTime))
+                continue;
+            var playing = player.Playing(person.Index);
+            var loop = player.Loop(person.Index);
+            var idle = playing == 0 || playing == person.Instead || Detour.Rests(book.KeyOf(playing), loop.Mode == CharacterModes.Normal) ||
+                book.Plays(playing, AnimPaths.BaseKey(person.Key) + "_end") ||
+                loop == person.Loop && Sitting.Any(key => book.Plays(playing, key));
+            if (person.Detour == null)
+            {
+                var overruled = player.Overruled(person.Index);
+                if (idle && !overruled)
+                    continue;
+                log.Debug($"{person.Name} went on to timeline {playing}; the animation leaves them alone.");
+                person.Detour = new Detour(overruled);
+                player.Yield(person.Index);
+            }
+            else if (person.Detour.Over(loop.Mode is CharacterModes.EmoteLoop or CharacterModes.InPositionLoop && loop != person.Loop, idle, now))
+            {
+                log.Debug($"{person.Name} is done with it; the animation goes on for them.");
+                person.Detour = null;
+                // As at the start: their own emote gets its time to arrive.
+                (person.ShownSince, person.OffSince) = (0, now);
+                back |= person.You;
+            }
+        }
+        return back;
+    }
+
     /// <summary>Why one of the person's clips isn't safe on their body as it is now, or null.</summary>
     private string? Problem(Participant person) => person.Files!.Paps.Values.Select(file => player.Problem(person.Index, file)).FirstOrDefault(why => why != null);
 
     /// <summary>
     /// Keeps the animation going on everyone, <paramref name="elapsed"/> seconds after its start. Whoever's own emote isn't playing it after a
-    /// moment gets it from here, on this screen.
+    /// moment gets it from here, on this screen, unless they went on to something else (<see cref="Watch"/>).
     /// </summary>
     public void Play(double elapsed, long now, bool force)
     {
         player.Tick();
-        foreach (var person in people)
+        // Whoever joins in goes last, by where the others are in this frame.
+        foreach (var person in people.OrderBy(person => player.Joins(person.Index)))
         {
             if (person.Index < 0 || person.State != Readiness.Ready || person.Files is not { } files || book.Timeline(person.Key) is not { } timeline)
                 continue;
@@ -209,34 +285,70 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
                 person.OffSince = 0;
             else if (person.OffSince == 0)
                 person.OffSince = now;
+            // Drawn again, the clip starts over though it still shows, at a speed Slappy may set: it joins in too.
+            var drawn = ActorPlayer.Skeleton(player.At(person.Index)) != null;
+            var redrawn = drawn && person.Undrawn;
+            person.Undrawn = !drawn;
+            // Whoever comes back joins in where the others are by then, also when their speed has changed meanwhile.
+            if ((!on || redrawn) && people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 }) is { } leads)
+                player.Follow(person.Index, leads.Index);
+            if (person.Detour != null)
+                continue;
             // Held from here already, there is no emote of their own to wait for: this one played once and starts over.
             if (!on && (force || player.Holds(person.Index) || now - person.OffSince > OwnTime))
             {
                 // Checked again: they may have been redrawn into another body since.
                 if (Problem(person) == null)
                 {
+                    if (!player.Holds(person.Index))
+                        person.Instead = player.Playing(person.Index);
                     player.Force(person.Index, timeline.Id);
                     person.OffSince = now;
+                    person.ShownSince = 0;
                 }
                 continue;
             }
-            player.Keep(person.Index, files.Main, elapsed, person.Lead, timeline.Loops);
+            if (on)
+                player.Keep(person.Index, files.Main, elapsed, person.Lead, timeline.Loops,
+                    people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 } && player.OwnPace(other.Index))?.Index ?? -1);
         }
         if (now < nextLook)
             return;
         nextLook = now + 2000;
-        // A sync plugin that got new data for someone may have made their collection anew: put the files back.
         foreach (var person in people)
-            if (person is { Changed: true, OwnCollection: false, State: Readiness.Ready, Files: { } files } && person.Index >= 0 && penumbra.CollectionOf(person.Index) is { } collection &&
-                Wanted(person, files) is { } wanted && wanted.Any(pair => !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value)))
-            {
-                log.Debug($"Putting the files back on {person.Name}.");
-                if (person.Collection is { } before && before != collection)
-                    penumbra.Take(before, Tag(person));
-                person.Collection = collection;
-                if (Problem(person) == null && penumbra.Put(collection, Tag(person), wanted))
-                    penumbra.Redraw(person.Index);
-            }
+        {
+            if (person is not { State: Readiness.Ready, Files: { } files } || person.Index < 0 || Wanted(person, files) is not { } wanted)
+                continue;
+            bool Missing(KeyValuePair<string, string> pair) => !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value);
+            // A sync plugin that got new data for someone may have made their collection anew: put the files back.
+            var lost = person is { Changed: true, OwnCollection: false } && wanted.Any(Missing);
+            // The mute setting changed: other sounds go on, or the silent one comes off. The game loads a sound as it plays, so no redraw.
+            var sounds = person.PutOn is { } put ? !Same(Sounds(wanted), Sounds(put)) : Sounds(wanted).Any(Missing);
+            if (!lost && !sounds)
+                continue;
+            if ((person.OwnCollection ? person.Collection : penumbra.CollectionOf(person.Index)) is not { } collection)
+                continue;
+            log.Debug($"Putting the files back on {person.Name}.");
+            if (person.Collection is { } before && before != collection)
+                penumbra.Take(before, Tag(person));
+            person.Collection = collection;
+            var redraw = lost || person.PutOn is { } was && !Same(wanted.Where(pair => !IsSound(pair.Key)), was.Where(pair => !IsSound(pair.Key)));
+            if (Problem(person) == null && PutOn(person, collection, wanted) && redraw)
+                penumbra.Redraw(person.Index);
+        }
+
+        static bool IsSound(string path) => path.EndsWith(".scd", StringComparison.Ordinal);
+        static IEnumerable<KeyValuePair<string, string>> Sounds(IEnumerable<KeyValuePair<string, string>> files) => files.Where(pair => IsSound(pair.Key));
+        static bool Same(IEnumerable<KeyValuePair<string, string>> one, IEnumerable<KeyValuePair<string, string>> other) =>
+            one.OrderBy(pair => pair.Key, StringComparer.Ordinal).SequenceEqual(other.OrderBy(pair => pair.Key, StringComparer.Ordinal));
+    }
+
+    private bool PutOn(Participant person, Guid collection, Dictionary<string, string> files)
+    {
+        if (!penumbra.Put(collection, Tag(person), files))
+            return false;
+        person.PutOn = files;
+        return true;
     }
 
     /// <summary>
@@ -310,7 +422,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
             person.OwnCollection = true;
         }
         person.Collection = collection;
-        if (!penumbra.Put(collection, Tag(person), wanted))
+        if (!PutOn(person, collection, wanted))
             return null;
         // The ground pose is loaded as they sit down, so it alone is no reason to draw them again, unless they sit there already.
         return person.OwnCollection || missing.Any(file => file != person.Ground) || book.Plays(player.Playing(person.Index), GroundSit.Key);
@@ -326,6 +438,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Partne
             wanted[book.PapPath(race, key)] = file;
         if (person.Ground is { } ground)
             wanted[book.PapPath(race, GroundSit.Key)] = ground;
+        if (!SilentSound.Mute(wanted, files))
+            log.Debug("Could not write the silent sound to Plappy's folder.");
         return wanted;
     }
 

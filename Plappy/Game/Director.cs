@@ -23,7 +23,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     // Moving farther than this from where it began ends it. An emote or Simple Heels never moves you.
     private const float MovedAway = .1f;
-    private const long FailureShown = 4000, CarrierRepeat = 9000, FindRepeat = 1500, SendRetry = 6000, HeightRepeat = 500;
+    private const long FailureShown = 4000, CarrierRepeat = 9000, FindRepeat = 1500, SendRetry = 6000, HeightRepeat = 500, HoldTime = 5000;
     // Emotes hardly anyone plays, whose files stand in for a partner's while the sync plugins carry them. Upper body ones: they play over a
     // pose without ending it.
     private static readonly string[] Carriers = ["emote/u_make_act", "emote/u_act_emot04", "emote/u_act_emot07", "emote/u_act_emot14", "emote/u_act_emot19"];
@@ -47,6 +47,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private LineUp? lineUp;
     private bool linedUp;
     private bool lineUpFailed;
+    // Whether Slappy's speed and its climax work on the actors while they are held. One that can't do that has them back instead (letGo).
+    private bool holdsPaced;
+    private bool letGo;
     private string sent = string.Empty;
     private (int Token, string[] Uids)? relay;
     private long relayUntil;
@@ -272,10 +275,11 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         lineUp = null;
         linedUp = false;
         lineUpFailed = false;
+        holdsPaced = letGo = false;
         unsentSince = 0;
         // Someone who joins is lined up from no offset, not from one they moved themselves by before.
         if (Joined)
-            heels.Reset();
+            TakeOffset();
         began = player.At(0) is var character && character != null ? character->GameObject.Position : default;
         Say("Getting ready…");
     }
@@ -376,6 +380,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return;
         }
         var you = on.You!;
+        if (startedOn && on.Watch(now))
+        {
+            // Back from another emote: into the animation's own again, where you had moved to. The line-up sees to it for someone who joined.
+            BeginOwn();
+            offsetAgain = !Joined;
+        }
         if (go)
             PutSaved(you);
         // Once started, the line-up goes on in Position: the host needn't hear of it.
@@ -437,26 +447,41 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             startedOn = true;
             Say(string.Empty);
         }
-        var (rounds, elapsed) = Phase.Round((now - startAt) / 1000.0, length);
+        var seconds = (now - startAt) / 1000.0;
+        // Played once, it ends with its clips: one slowed down by Slappy, or held at its climax, takes longer than its length.
+        if (!repeats && length > 0 && seconds >= length && !on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Unfinished(person.Index)))
+        {
+            Finish(string.Empty);
+            return;
+        }
+        var (rounds, elapsed) = repeats ? Phase.Round(seconds, length) : (0, seconds);
         if (rounds != round)
         {
-            if (!repeats)
-            {
-                Finish(string.Empty);
-                return;
-            }
             round = rounds;
             BeginOwn();
+            player.StartOver();
         }
         var key = OwnKey(you);
-        if (!ownFailed && AnimPaths.PoseOf(key).Posture == Posture.Emote && !Wanted(you))
+        if (!ownFailed && you.Detour == null && AnimPaths.PoseOf(key).Posture == Posture.Emote && !Wanted(you))
             ownFailed = !own!.Step(player.At(0), key, now);
         on.Play(elapsed, now, kind == Kind.GPose);
-        Position(on, now);
+        var placed = Position(on, now);
         StartDps(on);
+        // Held by an older Slappy, they would never go at the speed set there, nor through its climax. Letting go starts nothing over there, and a
+        // clip it starts over later, for a new DPS, goes back to the shared clock.
+        if (holdsPaced || letGo || !placed || dps.Count > 0 || now - startAt < HoldTime)
+            return;
+        letGo = true;
+        slappy.LetGo();
     }
 
-    private void Hold(Stage on) => slappy.Hold([.. on.People.Where(person => person.Index >= 0).Select(person => person.Index)]);
+    private void Hold(Stage on)
+    {
+        int[] indexes = [.. on.People.Where(person => person.Index >= 0).Select(person => person.Index)];
+        holdsPaced = slappy.HoldPaced(indexes);
+        if (!holdsPaced && !letGo)
+            slappy.Hold(indexes);
+    }
 
     /// <summary>
     /// Has Slappy start the DPS that goes with the animation, one a tick, once the two are drawn. Between live players one of them starts it and
@@ -508,7 +533,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <summary>A numbered pose takes a moment to reach, so it is done before the start; whether you are in it, or never will be.</summary>
     private bool Posed(Participant you, long now)
     {
-        if (ownFailed || AnimPaths.PoseOf(OwnKey(you)).Posture == Posture.Emote || Wanted(you))
+        if (ownFailed || you.Detour != null || AnimPaths.PoseOf(OwnKey(you)).Posture == Posture.Emote || Wanted(you))
             return true;
         ownFailed = !own!.Step(player.At(0), OwnKey(you), now);
         return ownFailed;
@@ -526,8 +551,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         var you = on.You!;
         if (!startedOn && (linedUp || AnimPaths.PoseOf(OwnKey(you)).Posture == Posture.Emote))
             return true;
-        if (startedOn && !Wanted(you))
+        if (startedOn && !Wanted(you) && you.Detour == null)
             return false;
+        // Slappy holds the clip still at the height of its climax, and an older one while it lines you up for a DPS started by hand; afterwards
+        // this goes on.
+        if (startedOn && player.Frozen(you.Index))
+            return true;
         var character = player.At(you.Index);
         if (character->Mode is not (CharacterModes.EmoteLoop or CharacterModes.InPositionLoop))
             return true;
@@ -535,39 +564,41 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return false;
         lineUp ??= new LineUp();
         var (spot, turn) = LineUp.Spot(hostAt, hostYaw, you.Place);
-        switch (lineUp.Next(at, yaw, character->GameObject.Rotation, spot, turn, now))
+        switch (lineUp.Next(character->GameObject.Position, at, yaw, character->GameObject.Rotation, spot, turn, now))
         {
             case LineUpStep.Send:
-                heels.Put(lineUp.Offset, lineUp.Turn);
+                PutOffset(lineUp.Offset, lineUp.Turn);
                 return linedUp = false;
             case LineUpStep.Wait:
                 return linedUp = false;
             case LineUpStep.Failed:
                 log.Information("The line-up with Simple Heels didn't work out; you are only placed on the screens of those taking part.");
                 lineUpFailed = true;
-                heels.Reset();
+                TakeOffset();
                 return true;
         }
         return linedUp = true;
     }
 
-    private void Position(Stage on, long now)
+    /// <summary>Keeps everyone on their spots; whether you are on yours, or can't be.</summary>
+    private bool Position(Stage on, long now)
     {
         if (kind == Kind.Solo)
-            return;
+            return true;
         var host = kind == Kind.GPose ? on.People[0] : on.People.First(person => person.Uid == session!.HostUid);
         if (kind == Kind.Shared)
         {
             var placed = Placed(on, now);
             on.PlaceAll(host, session!.Packet.Height, !placed || heels.Set || config.LineUp && session.Host, config.LineUp, now);
-            return;
+            return placed;
         }
         if (Stage.Place(player.At(host.Index), out var yaw) is not { } at)
-            return;
+            return true;
         foreach (var person in on.People.Skip(1))
             if (Stage.Place(player.At(person.Index), out var theirs) is { } here && LineUp.Spot(at, yaw, person.Place) is var (spot, turn) &&
                 (Vector3.Distance(here, spot) > .002f || Math.Abs(LineUp.Wrap(turn - theirs)) > .002f))
                 PartnerSpawner.Move(player.At(person.Index), spot, turn);
+        return true;
     }
 
     /// <summary>Waits for the spawned partners to be drawn, and for what they will wear to be read; whether they are all there.</summary>
@@ -795,12 +826,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         dpsGuessed = false;
         slappy.StopDps();
         EndCarrier();
-        heels.Reset();
+        TakeOffset();
         ending.End();
         player.ReleaseAll();
         looks.Drop();
         spawner.Clear();
-        slappy.Hold([]);
+        slappy.LetGo();
         if (leaves)
             relayUntil = Now + FailureShown;
         else

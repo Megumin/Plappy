@@ -34,6 +34,7 @@ internal sealed class SlappyLink : IDisposable
     private readonly ICallGateSubscriber<string> peers;
     private readonly ICallGateSubscriber<string[], int, string, string, string> send;
     private readonly ICallGateSubscriber<int[], object> hold;
+    private readonly ICallGateSubscriber<int[], object> holdPlace;
     private readonly ICallGateSubscriber<string, int, string, string, long, object> received;
     private readonly ICallGateSubscriber<bool> dpsOn;
     private readonly ICallGateSubscriber<int, int, bool, bool, string> dpsStart;
@@ -53,6 +54,7 @@ internal sealed class SlappyLink : IDisposable
         peers = pi.GetIpcSubscriber<string>("GrabbySlappy.Anim.Peers");
         send = pi.GetIpcSubscriber<string[], int, string, string, string>("GrabbySlappy.Anim.Send");
         hold = pi.GetIpcSubscriber<int[], object>("GrabbySlappy.Anim.Hold");
+        holdPlace = pi.GetIpcSubscriber<int[], object>("GrabbySlappy.Anim.HoldPlace");
         dpsOn = pi.GetIpcSubscriber<bool>("GrabbySlappy.Dps.IsOn");
         dpsStart = pi.GetIpcSubscriber<int, int, bool, bool, string>("GrabbySlappy.Dps.Live.Start");
         dpsStop = pi.GetIpcSubscriber<object>("GrabbySlappy.Dps.Live.Stop");
@@ -113,6 +115,25 @@ internal sealed class SlappyLink : IDisposable
 
     /// <summary>The actors Plappy times and places, so Slappy leaves them alone; asked again while it lasts.</summary>
     public void Hold(int[] indexes) => Call(() => { hold.InvokeAction(indexes); return true; }, false);
+
+    /// <summary>
+    /// The same, but Slappy's speed and its climax go on working on them; false when that Slappy is too old for it, and nothing is held. Both are
+    /// one hold over there, and <see cref="Hold"/> resets the speeds, so only one of them is ever called.
+    /// </summary>
+    public bool HoldPaced(int[] indexes)
+    {
+        if (!holdPlace.HasAction)
+            return false;
+        Call(() => { holdPlace.InvokeAction(indexes); return true; }, false);
+        return true;
+    }
+
+    /// <summary>Gives every actor back to Slappy.</summary>
+    public void LetGo()
+    {
+        if (!HoldPaced([]))
+            Hold([]);
+    }
 
     /// <summary>
     /// Starts a DPS between you and <paramref name="partner"/>, theirs into you when you <paramref name="receive"/>. Their Slappy asks them by its
@@ -177,33 +198,30 @@ internal sealed class HeelsLink(IDalamudPluginInterface pi, ICommandManager comm
     /// <summary>Whether an offset of Plappy's is on.</summary>
     public bool Set { get; private set; }
 
-    /// <summary>The height your shoes give you there, which an offset takes the place of.</summary>
-    public float OwnHeight => HeightIn(null);
-
-    /// <summary>The height your shoes give you in an emote (its mode and pose).</summary>
+    /// <summary>The height your shoes give you in an emote (its mode and pose), or standing; an offset takes the place of it.</summary>
     public float HeightIn((uint Mode, byte Pose)? emote)
     {
         try { return HeelsReport.Height(you.InvokeFunc(), emote); }
         catch (IpcError) { return 0; }
     }
 
-    public void Put(Vector3 offset, float turn)
+    /// <summary>Puts an offset on, never farther than <see cref="LineUp.Clamp"/> lets it; the command, for the log.</summary>
+    public string Put(Vector3 offset, float turn)
     {
-        Set = commands.ProcessCommand(string.Create(CultureInfo.InvariantCulture,
-            $"/heels temp set height {offset.Y:0.#####} forward {offset.Z:0.#####} left {offset.X:0.#####} rotate {turn:0.###} silent"));
+        offset = LineUp.Clamp(offset);
+        var command = string.Create(CultureInfo.InvariantCulture,
+            $"/heels temp set height {offset.Y:0.#####} forward {offset.Z:0.#####} left {offset.X:0.#####} rotate {(float.IsFinite(turn) ? turn : 0):0.###} silent");
+        Set = commands.ProcessCommand(command);
+        return command;
     }
 
-    public void Reset()
+    /// <summary>Takes any temporary offset off, also one the user set there; the command, for the log.</summary>
+    public string Clear()
     {
-        if (Set)
-            Clear();
-    }
-
-    /// <summary>Takes any temporary offset off, also one the user set there.</summary>
-    public void Clear()
-    {
+        const string command = "/heels temp reset";
         Set = false;
-        commands.ProcessCommand("/heels temp reset");
+        commands.ProcessCommand(command);
+        return command;
     }
 }
 

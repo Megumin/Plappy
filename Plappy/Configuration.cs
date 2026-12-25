@@ -35,6 +35,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Pick the DPS that goes with an animation from its clips, unless it was set by hand.</summary>
     public bool AutoDps { get; set; } = true;
 
+    /// <summary>Play animations without the sounds their mods bring. Kept in <see cref="Library.SilentSound"/>, where the files are put together.</summary>
+    public bool MuteSounds { get => Library.SilentSound.On; set => Library.SilentSound.On = value; }
+
     /// <summary>The folders in Penumbra's mod list with partner animations, commas between them, a # where the number of people is.</summary>
     public string PartnerFolders { get; set; } = Library.PeopleHint.Default;
 

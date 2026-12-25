@@ -37,6 +37,8 @@ internal sealed class SettingsWindow : ToolWindow
             Ui.Hint("Simple Heels isn't running.");
         Check("Pick the DPS automatically", config.AutoDps, on => config.AutoDps = on,
             "Plappy sees in an animation who gives, who receives and where, and has Slappy & Grabby start that DPS with it. Slappy asks your partner by its own DPS permission. Off, only what you set with Edit roles starts.");
+        Check("Mute the animation's sounds", config.MuteSounds, on => config.MuteSounds = on,
+            "Animations play without the sounds their mods bring, so you only hear Slappy & Grabby's. Sounds inside a visual effect may still play. The silence stays on your PC: sync plugins don't send it, so nobody else is muted by it, though people who see you through one may miss the mod's sounds on your character while this is on. Switching it during an animation takes a moment to apply.");
         Ui.HintWrapped(slappy.Ready
             ? "Who may play animations with you is set in Slappy & Grabby: Animation sync, for everyone and for each pair."
             : "Playing with others needs Slappy & Grabby with animation sync. Its permissions decide who may ask you.");

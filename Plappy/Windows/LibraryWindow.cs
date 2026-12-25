@@ -34,6 +34,10 @@ internal sealed partial class LibraryWindow : ToolWindow
     private LibraryView view = LibraryView.Pairs;
     private string? category;
     private string search = string.Empty;
+    // Where the user was when they began to search, unless they picked another view since.
+    private (LibraryView View, string? Category)? beforeSearch;
+    // How many animations a search looks through.
+    private int searched;
     private int people;
     private List<PairAnimation> shown = [];
     private (int, LibraryView, string?, string, int) shownFor = (-1, default, null, string.Empty, 0);
@@ -156,6 +160,7 @@ internal sealed partial class LibraryWindow : ToolWindow
 
     private void DrawSidebar()
     {
+        Entry("All animations", FontAwesomeIcon.List, LibraryView.All);
         Entry("Partner animations", FontAwesomeIcon.UserFriends, LibraryView.Pairs);
         Entry("Favorites", FontAwesomeIcon.Star, LibraryView.Favourites);
         Entry("No category", FontAwesomeIcon.Inbox, LibraryView.Uncategorized);
@@ -193,6 +198,8 @@ internal sealed partial class LibraryWindow : ToolWindow
                 Save(() => library.RemoveCategory(each.Id));
                 if (category == each.Id)
                     (view, category) = (LibraryView.Pairs, null);
+                if (beforeSearch?.Category == each.Id)
+                    beforeSearch = null;
             }
             Ui.Tooltip("Its animations stay in the library.");
             ImGui.EndPopup();
@@ -211,7 +218,7 @@ internal sealed partial class LibraryWindow : ToolWindow
         var start = ImGui.GetCursorScreenPos();
         var height = ImGui.GetFrameHeight();
         if (ImGui.Selectable($"##{label}", on, ImGuiSelectableFlags.None, new Vector2(0, height)))
-            (view, category) = (to, of);
+            (view, category, beforeSearch) = (to, of, null);
         var draw = ImGui.GetWindowDrawList();
         var palette = Theme.Current.Palette;
         var pad = 6 * Theme.Current.Metrics.Scale;
@@ -227,6 +234,7 @@ internal sealed partial class LibraryWindow : ToolWindow
         if (shownFor != (library.Revision, view, category, search, people))
         {
             shown = library.View(view, category, search, people);
+            searched = library.View(view == LibraryView.Hidden ? view : LibraryView.All, null, string.Empty).Count;
             shownFor = (library.Revision, view, category, search, people);
         }
         for (var count = 2; count <= 4; count++)
@@ -252,7 +260,9 @@ internal sealed partial class LibraryWindow : ToolWindow
         if (Ui.IconButton("refresh", FontAwesomeIcon.Sync, "Look through your mods again"))
             mods.Changed();
         ImGui.SameLine();
-        Ui.SearchBox("##plappy-search", ref search, $"Search {shown.Count} animations");
+        var before = search;
+        Ui.SearchBox("##plappy-search", ref search, $"Search {searched} animations");
+        SwitchForSearch(before);
         if (note.Length > 0)
             Ui.HintWrapped(note);
         else if (!job.Running && job.Message.Length > 0)
@@ -270,6 +280,25 @@ internal sealed partial class LibraryWindow : ToolWindow
                 DrawGrid();
         }
         ImGui.EndChild();
+    }
+
+    /// <summary>
+    /// A search begins in all animations and ends where the user was. Picking a view meanwhile narrows it to that one. The hidden ones are
+    /// searched by themselves.
+    /// </summary>
+    private void SwitchForSearch(string before)
+    {
+        var (was, now) = (!string.IsNullOrWhiteSpace(before), !string.IsNullOrWhiteSpace(search));
+        if (!was && now && view != LibraryView.Hidden)
+        {
+            beforeSearch = (view, category);
+            (view, category) = (LibraryView.All, null);
+        }
+        else if (was && !now && beforeSearch is { } back)
+        {
+            (view, category) = back;
+            beforeSearch = null;
+        }
     }
 
     private void DrawEmpty()
