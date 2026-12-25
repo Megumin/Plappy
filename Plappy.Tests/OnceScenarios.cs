@@ -203,6 +203,112 @@ internal static class OnceScenarios
         }
     }
 
+    /// <summary>
+    /// Drawn again while another plugin keeps poses over a redraw, as Instant Pose does: for a second it puts every new control where the clip was
+    /// before, first as it stands there bound, and again once it runs. Each frame is the game's, then that plugin's and Plappy's in either order.
+    /// Measured in the game 2026-12-25: a new control comes some 0.1 s after its start, the one before runs on until then, and one that is put near
+    /// its end is taken off some 0.2 s later.
+    /// </summary>
+    public static void PutBack()
+    {
+        const float length = 4.2f;
+        foreach (var plappyLast in new[] { true, false })
+            foreach (var at in new[] { 400L, 1300, 2500, 3650, 3740 })
+            {
+                var (once, pace) = (new OnceRound(), new ClipPace());
+                var (clock, round) = (Pace.From(0), 0);
+                var controls = new List<(nint Id, float Time, float Speed)>();
+                var written = new Dictionary<nint, bool>();
+                var (on, drawn, ids, kept, off) = (false, true, (nint)0, 0f, 0f);
+                // When the new control comes after a start, and the plugin's own start on the new body.
+                var (binds, bound, starts, rounds) = (-1L, 0L, new List<long>(), new List<long>());
+                for (long now = 0; now < 14_000; now += Frame)
+                {
+                    if (now / Frame == at / Frame)
+                    {
+                        (drawn, on, kept) = (false, false, controls.Count > 0 ? controls[^1].Time : 0);
+                        controls.Clear();
+                        written.Clear();
+                        binds = -1;
+                    }
+                    var back = at + 180;
+                    if (!drawn && now >= back)
+                        (drawn, on, binds) = (true, true, now + 100);
+                    // The game: a clip runs on, a new control stands for a frame, and one near its end is taken off.
+                    controls = [.. controls.Select(one => one with { Time = one.Speed > 0 ? Math.Min(length, one.Time + one.Speed * Frame / 1000) : 0, Speed = 1 })];
+                    if (binds >= 0 && now >= binds)
+                        (controls, binds, bound) = ([(++ids, 0, 0)], -1, now);
+                    if (binds < 0 && now - bound > 200 && controls.Count > 0 && controls[^1].Time >= length - Blend)
+                    {
+                        on = false;
+                        controls.Clear();
+                    }
+                    if (!plappyLast)
+                        Plappy(now);
+                    if (now >= back && now < back + 1000)
+                        controls = [.. controls.Select(one =>
+                        {
+                            if (written.TryGetValue(one.Id, out var ran) && (ran || one.Speed == 0 && one.Time != 0))
+                                return one;
+                            written[one.Id] = one.Speed != 0;
+                            return one with { Time = kept };
+                        })];
+                    if (plappyLast)
+                        Plappy(now);
+                    if (now > back + 200 && controls.Count == 1 && binds < 0 && controls[0].Speed > 0)
+                        off = Math.Max(off, now - Math.Max(back + 100, starts[^1] + 100) > 3 * Frame ? Math.Abs(controls[0].Time - (float)Phase.Round(clock.Seconds(now), length).Elapsed) : 0);
+                }
+                var name = $"redrawn at {at}, Plappy {(plappyLast ? "after" : "before")} the other";
+                Check(off <= Phase.Tolerance + 2 * Frame / 1000f, $"{name}: by the shared clock again, {off} s off at most");
+                Check(rounds.Zip(rounds.Skip(1), (one, next) => next - one).All(gap => gap > 3500), $"{name}: no round is skipped, {string.Join(", ", rounds)}");
+                Check(starts.Count == rounds.Count + 1, $"{name}: one start a round, {string.Join(", ", starts)}");
+
+                void Plappy(long now)
+                {
+                    if (once.Over && Phase.Round(clock.Seconds(now), length).Round == round)
+                        clock = clock.SkipTo(Phase.Next(clock.Seconds(now), length), now);
+                    var (next, elapsed) = Phase.Round(clock.Seconds(now), length);
+                    if (next != round)
+                    {
+                        round = next;
+                        rounds.Add(now);
+                        once.Next(now);
+                        pace = new ClipPace();
+                    }
+                    if (!drawn)
+                        return;
+                    var clip = controls.FindLastIndex(one => one is not { Time: 0, Speed: 0 }) is >= 0 and var i ? new PlayingClip(controls[i].Time, controls[i].Speed, length) : (PlayingClip?)null;
+                    var step = once.Step(on, clip, true, elapsed, now);
+                    if (step == OnceStep.Start)
+                    {
+                        starts.Add(now);
+                        // The clip that is there stays until the new one comes.
+                        (on, binds) = (true, now + 100);
+                    }
+                    if (step != OnceStep.Keep || controls.Count == 0)
+                        return;
+                    var target = pace.Next((uint)(now / Frame), controls, elapsed, 0, length, false);
+                    controls = [.. controls.Select(one => one with { Time = target is { } to && Phase.Off(one.Time, to, length, false) ? to : one.Time, Speed = pace.Speed ?? one.Speed })];
+                }
+            }
+    }
+
+    /// <summary>What a control that stands is taken for: nobody's hold in its first frame, someone's from the second on.</summary>
+    public static void Stands()
+    {
+        var held = new ClipPace();
+        held.Next(1, [(1, 1, 1)], 1, 0, 4, false);
+        Check(held.Next(2, [(1, 1.1f, 0)], 1.1, 0, 4, false) == null && held.Frozen, "one that ran is held as soon as it stands");
+        var fresh = new ClipPace();
+        fresh.Next(1, [(1, 1, 1)], 1, 0, 4, false);
+        Check(fresh.Next(2, [(2, 3, 0)], 1.1, 0, 4, false) == null && !fresh.Paced, "a new one isn't");
+        Check(fresh.Next(3, [(2, 3, 1)], 1.2, 0, 4, false) is 1.2f, "and goes by the clock once it runs");
+        Check(fresh.Next(4, [(3, 3, 0)], 1.3, 0, 4, false) == null && fresh.Next(5, [(3, 3, 0)], 1.4, 0, 4, false) == null && fresh.Frozen, "one that goes on standing is held");
+        var redrawn = new ClipPace();
+        redrawn.Next(1, [(1, 1, 1)], 1, 0, 4, false);
+        Check(redrawn.Next(9, [(1, 3, 0)], 1.8, 0, 4, false) == null && !redrawn.Paced, "nor is one with the address of one from before");
+    }
+
     public static void NextOne()
     {
         for (var length = 1.001; length < 20; length += .737)

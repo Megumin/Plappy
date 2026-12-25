@@ -47,14 +47,16 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
 
     /// <summary>
     /// What a trial run would have pictured: the animation, who played it, and every partner of Plappy's standing then, by object index. A
-    /// partner that stands without playing would be in the picture.
+    /// partner that stands without playing would be in the picture. With where the clip of each who played was then; null for none on them.
     /// </summary>
-    public List<(string Id, int[] Played, int[] Standing)> Shots { get; } = [];
+    public List<(string Id, int[] Played, int[] Standing, (float Time, float Length)?[] Clips)> Shots { get; } = [];
 
     // For tests: everything but the picture itself, which would replace one of the user's.
     private bool trial;
+    // The part of the clip for this run, in place of the setting's.
+    private float? part;
 
-    public string? Start(IEnumerable<string> animations, bool trial = false)
+    public string? Start(IEnumerable<string> animations, bool trial = false, float? part = null)
     {
         if (!client.IsGPosing)
             return "Enter GPose first, and point the camera at your character.";
@@ -67,7 +69,7 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         if (Crop([director.YourIndex()]) == null)
             return "Move the camera back first: your whole character has to be on the screen, with room around it.";
         (at, Made, playing, looked, since, Message) = (0, 0, false, false, Environment.TickCount64, string.Empty);
-        this.trial = trial;
+        (this.trial, this.part) = (trial, part);
         Shots.Clear();
         Skipped.Clear();
         Running = true;
@@ -176,8 +178,8 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         {
             // It runs through the settling time and is at the wanted part when the picture is taken.
             var length = director.People.Where(person => person.Files != null).Select(person => player.Facts(person.Files!.Main).Max(clip => clip.Duration)).DefaultIfEmpty(0).Max();
-            var part = length * Math.Clamp(config.PictureAt, 0, 1);
-            director.SkipTo((director.PlaysOnce ? Math.Min(part, Math.Max(0, length - OnceRound.Blend)) : part) - config.PictureWait);
+            var target = length * Math.Clamp(part ?? config.PictureAt, 0, 1);
+            director.SkipTo((director.PlaysOnce ? Math.Min(target, Math.Max(0, length - OnceRound.Blend)) : target) - config.PictureWait);
             shootAt = now + (long)(Math.Clamp(config.PictureWait, .2f, 5) * 1000);
             return;
         }
@@ -190,7 +192,8 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         }
         if (trial)
         {
-            Shots.Add((queue[at], [.. director.People.Select(person => person.Index)], director.Standing()));
+            Shots.Add((queue[at], [.. director.People.Select(person => person.Index)], director.Standing(),
+                [.. director.People.Select(person => player.Clip(person.Index, person.Files!.Main) is var (_, time, length) ? (time, length) : ((float, float)?)null)]));
             Made++;
             Next();
             return;

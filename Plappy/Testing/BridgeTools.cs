@@ -92,6 +92,14 @@ internal sealed unsafe class BridgeTools : IDisposable
               "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own: the partner's id from state." },
               "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, copy_target, preset:<guid> or mcdf:<full path>." },
               "source": { "type": "string", "description": "add: copy_you, copy_target, preset:<guid> or mcdf:<full path>." } } } },
+          { "name": "plappy_solo",
+            "description": "Plays one role on you alone outside GPose, as Play only on me does, with real emotes if the user has them on. state (default) returns what plappy_state does; its playing.repeats says whether what plays begins again. play returns problem (null when it began) and state. stop ends what plays and returns state.",
+            "writes": { "action": ["play", "stop"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "play", "stop"], "description": "Default state." },
+              "id": { "type": "string", "description": "play: the animation's id from plappy_animations." },
+              "role": { "type": "integer", "description": "play: your role, counted from 0. Default 0." },
+              "repeat": { "type": "boolean", "description": "play: whether an emote that plays once repeats, for this play only; the user's setting stays as it is. Left out, it goes by the setting." } } } },
           { "name": "plappy_playlist",
             "description": "The playlist: what plays after the running animation, each entry with a timer. When the first entry's timer is out, it starts as the running animation loops. Every action returns problem (null when it was done), items in order (id, title, wait in seconds, added in Unix seconds, owner, mine, here: belongs in GPose or outside as you are now, away: passed over while its owner is in GPose or after someone said no, waiting: what the head waits for besides its timer, which is over by itself; it is tried again at every loop, or every 3 s with nothing playing), head (the id of the one that is next: the first that is here and not away), starting (with nothing playing, the title of the one that starts as soon as it can, else null), switchIn (seconds until the head's timer is out, 0 while it waits for the loop, null without a head or with nothing playing), atLoop, loops, clip (the looping clip's time and length in seconds, null while there is none or the playlist is empty), playing (the running animation's id), status and notice (the last the playlist gave, with its time in Unix ms). add puts an animation at the end: in GPose on the picks, else on you alone in role. set_wait changes an entry's timer. remove takes one out, clear all of yours. A copy_target pick stays a copy of whoever is the target at the add. skip has the head's timer out now, and tries one again that was refused. start plays the head while nothing plays.",
             "writes": { "action": ["add", "remove", "set_wait", "skip", "start", "clear"] },
@@ -122,10 +130,11 @@ internal sealed unsafe class BridgeTools : IDisposable
               "design": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Glamourer design." },
               "profile": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Customize+ profile." } } } },
           { "name": "plappy_pictures",
-            "description": "The picture job as a trial run: each animation is played as the job plays it (your copy and new partners by the settings, moved to the pictured part, the game's UI hidden meanwhile), but no picture is taken and nothing is saved. trial starts one in GPose for these animations and returns problem (null when it began). state (default) returns running, done, total, made, message, skipped (name, why) and shots: for each animation that got as far as the picture, its id, the object indexes of who played, and of every partner of Plappy's standing then; one standing without playing would be in the picture. stop ends it.",
+            "description": "The picture job as a trial run: each animation is played as the job plays it (your copy and new partners by the settings, moved to the pictured part, the game's UI hidden meanwhile), but no picture is taken and nothing is saved. trial starts one in GPose for these animations and returns problem (null when it began). state (default) returns running, done, total, made, message, skipped (name, why) and shots: for each animation that got as far as the picture, its id, the object indexes of who played, and of every partner of Plappy's standing then; one standing without playing would be in the picture; and clips, in the order of played, the time and length in seconds of the animation's clip on each at that moment, null for one it isn't on. stop ends it.",
             "writes": { "action": ["trial", "stop"] },
             "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["state", "trial", "stop"], "description": "Default state." },
+              "at": { "type": "number", "description": "trial: the part of the clip to picture, 0 to 1, for this trial only, in place of the user's setting." },
               "ids": { "type": "array", "items": { "type": ["string", "integer"] }, "description": "trial: animation ids from plappy_animations, in the order to play them." } } } }
         ]
         """;
@@ -159,6 +168,7 @@ internal sealed unsafe class BridgeTools : IDisposable
                 "plappy_animations" => Answer(() => Animations(arguments)),
                 "plappy_gpose" when Text(arguments, "action") == "play" => Play(arguments),
                 "plappy_gpose" => Answer(() => GPose(arguments)),
+                "plappy_solo" => Answer(() => Solo(arguments)),
                 "plappy_playlist" => Answer(() => Playlist(arguments)),
                 "plappy_slappy" => Answer(() => SlappyState(arguments)),
                 "plappy_presets" => Answer(() => Presets(arguments)),
@@ -189,7 +199,7 @@ internal sealed unsafe class BridgeTools : IDisposable
         playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index, timeline = player.TimelineRate(person.Index), body = Body(person),
                 props = player.PropClips(person.Index).Select(prop => new { slot = prop.Slot, length = prop.Clip.Length, time = prop.Clip.Time, speed = prop.Clip.Speed }) }),
             speedOn = player.Timed ? "timeline" : "clips", speed = director.Speed, slowest = director.SlowestNow, speedProblem = director.SpeedProblem, speedNote = director.SpeedNote, pacedElsewhere = director.PacedElsewhere, elapsed = director.Elapsed,
-            loops = director.Loops },
+            loops = director.Loops, repeats = director.Repeats },
         castProblem = cast.Problem,
         partners = cast.Actors.Select(Partner),
         scene = Enumerable.Range(200, 40).Select(Actor).OfType<object>(),
@@ -318,7 +328,7 @@ internal sealed unsafe class BridgeTools : IDisposable
             case "trial":
                 if (arguments["ids"] is not JsonArray ids)
                     throw new ArgumentException("ids is missing.");
-                problem = job.Start(ids.Select(id => id?.ToString() ?? string.Empty), true);
+                problem = job.Start(ids.Select(id => id?.ToString() ?? string.Empty), true, arguments["at"] == null ? null : Part(arguments, "at"));
                 break;
             case "stop":
                 job.Stop();
@@ -335,8 +345,31 @@ internal sealed unsafe class BridgeTools : IDisposable
             made = job.Made,
             message = job.Message,
             skipped = job.Skipped.Select(skip => new { name = skip.Name, why = skip.Why }),
-            shots = job.Shots.Select(shot => new { id = shot.Id, played = shot.Played, standing = shot.Standing }),
+            shots = job.Shots.Select(shot => new { id = shot.Id, played = shot.Played, standing = shot.Standing, clips = shot.Clips.Select(clip => clip is var (time, length) ? new { time, length } : null) }),
         };
+    }
+
+    /// <summary>What Play only on me does.</summary>
+    private object Solo(JsonObject arguments)
+    {
+        switch (Text(arguments, "action") ?? "state")
+        {
+            case "state":
+                break;
+            case "play":
+                var animation = Known(Needed(arguments, "id"));
+                bool? repeat = arguments["repeat"] is JsonValue asked && asked.TryGetValue<bool>(out var on) ? on : null;
+                var problem = client.IsGPosing ? "Leave GPose first."
+                    : animation.Roles.Exists(role => role.Key.Length == 0 || role.Mod.Length == 0) ? "A role has no animation yet."
+                    : director.StartSolo(animation, Number(arguments, "role") ?? 0, repeat)?.Why;
+                return new { problem, state = State() };
+            case "stop":
+                director.Stop();
+                break;
+            case var other:
+                throw new ArgumentException($"plappy_solo has no action '{other}'.");
+        }
+        return State();
     }
 
     /// <summary>What the Play here button does. Its clips are read over some frames, so this stays on the bridge's thread and asks again.</summary>

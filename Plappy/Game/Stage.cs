@@ -470,7 +470,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
                 var clip = player.Playing(person.Index, files.Main);
                 var step = person.Once.Step(on, clip, ours, elapsed + person.Lead, now);
                 (begin, keep) = (step == OnceStep.Start, step == OnceStep.Keep);
-                // Drawn again in the middle of it, the game has it play on by itself.
+                // Drawn again in the middle of it, it has come back without a start from here.
                 if (keep && clip != null && player.Lost(person.Index) && Problem(person) == null)
                     player.HoldAgain(person.Index);
             }

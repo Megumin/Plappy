@@ -227,8 +227,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
     public bool Lost(int index) => lost.ContainsKey(index);
 
     /// <summary>
-    /// Holds a GPose actor as before its redraw and starts nothing: the game has brought the emote back by itself. GPose begins your own last
-    /// emote over again while your mode is the normal one, so without this it would start twice. The caller has checked <see cref="Problem"/>.
+    /// Holds a GPose actor as before its redraw and starts nothing: the emote has come back by itself, from GPose or from a plugin that keeps poses
+    /// over a redraw. GPose begins your own last emote over again while your mode is the normal one. The caller has checked <see cref="Problem"/>.
     /// </summary>
     public void HoldAgain(int index)
     {
@@ -517,18 +517,18 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
                 paces[(index, same.Key)] = pace = written.Remove((index, same.Key), out var before) ? new ClipPace(before.Speeds) : new ClipPace();
             // One that has faded out doesn't tell whose the speed is. It is set along when it has Plappy's: it may show again, and would pass for
             // someone else's at the one from before. The same for one of an emote that plays once as soon as it fades: that is the round before.
-            var shown = new List<(float Time, float Speed)>();
+            var shown = new List<(nint Control, float Time, float Speed)>();
             var ours = new List<nint>();
             foreach (var pointer in same)
             {
                 var control = (hkaDefaultAnimationControl*)pointer;
                 if (!Gone(control))
-                    shown.Add((control->LocalTime, stopped ? 0 : control->PlaybackSpeed));
+                    shown.Add((pointer, control->LocalTime, stopped ? 0 : control->PlaybackSpeed));
                 else if (!pace.Written.Has(control->PlaybackSpeed))
                     continue;
                 ours.Add(pointer);
             }
-            var next = pace.Next(shown, elapsed, lead, same.Key, loops, Clock(clock), rate, theirs);
+            var next = pace.Next(Framework.Instance()->FrameCounter, shown, elapsed, lead, same.Key, loops, Clock(clock), rate, theirs);
             if (pace.Speed is { } speed)
                 foreach (var pointer in ours)
                     ((hkaDefaultAnimationControl*)pointer)->PlaybackSpeed = speed;

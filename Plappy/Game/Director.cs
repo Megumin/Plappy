@@ -233,7 +233,17 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public string? PlaySolo(PairAnimation animation, int role) => StartSolo(animation, role)?.Why;
 
     /// <summary><see cref="PlaySolo"/>, with what would help when it is refused.</summary>
-    public Refusal? StartSolo(PairAnimation animation, int role) => Begin(animation, Kind.Solo, role, [], null);
+    /// <param name="repeat">For the test tool: whether an emote that plays once repeats, this time, in place of the setting.</param>
+    public Refusal? StartSolo(PairAnimation animation, int role, bool? repeat = null)
+    {
+        var refused = Begin(animation, Kind.Solo, role, [], null);
+        if (refused == null && repeat is { } again)
+            repeats = again && length > 0;
+        return refused;
+    }
+
+    /// <summary>Whether what plays begins again after its length.</summary>
+    public bool Repeats => stage != null && repeats;
 
     /// <summary>
     /// For the picture job: plays it on your GPose copy and the partners the settings name; why not, or null. Partners this animation has no

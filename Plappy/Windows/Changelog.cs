@@ -28,6 +28,7 @@ internal static class Changelog
             Entry("With partners, an emote that plays once can be sped up but not slowed down. Alone and in GPose it can go slower too."),
             Entry("An emote that plays once repeats cleanly: it starts once per round, and alone or in GPose the next round begins as soon as it has run out."),
             Entry("Fixed: In GPose, an emote that plays once could stand still on your own character after its first round, above all when you had done that emote before entering GPose."),
+            Entry("Fixed: With Instant Pose loaded, an animation on one character ran behind after a redraw in GPose."),
             Entry("The animation's speed and Slappy & Grabby's DPS speed now work together: Slappy's goes on top of the animation's. This needs Slappy & Grabby's next version."),
             Entry("The DPS speed you set in Slappy & Grabby is kept when one animation goes straight on to the next."),
             Entry("Alone and in GPose, going straight from one animation to the next makes people vanish once, not twice."),

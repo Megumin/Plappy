@@ -113,6 +113,8 @@ Support.Run(OnceScenarios.ComesBack);
 Support.Run(OnceScenarios.Runs);
 Support.Run(OnceScenarios.Early);
 Support.Run(OnceScenarios.Short);
+Support.Run(OnceScenarios.PutBack);
+Support.Run(OnceScenarios.Stands);
 Support.Run(OnceScenarios.NextOne);
 Support.Run(QueueScenarios.Order);
 Support.Run(QueueScenarios.Timer);

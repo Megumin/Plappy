@@ -15,6 +15,9 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
     private bool ran;
     // Its latest time, for one that plays once.
     private float seen;
+    // The controls of the last look, which are only ever compared, and the frame it was in.
+    private HashSet<nint> there = [];
+    private uint looked;
 
     /// <summary>The speeds Plappy wrote on it, which are its own wherever they come from.</summary>
     public WrittenSpeeds Written { get; } = speeds ?? new WrittenSpeeds();
@@ -36,6 +39,21 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
 
     /// <summary>Whether someone else sets the speed of a clip that plays once, and it hasn't reached its end of <paramref name="duration"/> seconds yet.</summary>
     public bool Unfinished(float duration) => Paced && seen < duration - Phase.Tolerance;
+
+    /// <summary>
+    /// The same, by the controls the clip is on. One that is there for the first time stands for that frame, which is nobody's hold, wherever it
+    /// stands: a plugin that keeps an actor's pose over a redraw, as Instant Pose does, puts each new one where the clip was before. Taken for a
+    /// hold, the clip would go on from there, behind the clock, and an emote that plays once would be over again as soon as it begins.
+    /// </summary>
+    /// <param name="frame">The game's count of frames: a control may get the address of one from before a redraw, when nobody looked.</param>
+    public float? Next(uint frame, IReadOnlyList<(nint Control, float Time, float Speed)> playing, double elapsed, float lead, float duration, bool loops, ClipPace? clock = null, float rate = 1, bool theirs = false)
+    {
+        if (frame != looked + 1)
+            there.Clear();
+        List<(float, float)> shown = [.. playing.Select(one => (one.Speed == 0 && !there.Contains(one.Control) ? 0 : one.Time, one.Speed))];
+        (there, looked) = ([.. playing.Select(one => one.Control)], frame);
+        return Next(shown, elapsed, lead, duration, loops, clock, rate, theirs);
+    }
 
     /// <summary>
     /// Where the clip should be <paramref name="elapsed"/> seconds into the animation, or null to leave it alone; its speed is then in
