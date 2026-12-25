@@ -1,0 +1,129 @@
+using Plappy.Sync;
+using static Plappy.Tests.Support;
+
+namespace Plappy.Tests;
+
+/// <summary>An animation's speed on the game's own timelines, and the props that go with the body.</summary>
+internal static class TimelineScenarios
+{
+    /// <summary>
+    /// The game's function as it was read: it writes the speed it computes when the field has another, and leaves the field alone while its own
+    /// clock stands still.
+    /// </summary>
+    private static float Compute(TimedActor? actor, float field, float game)
+    {
+        field = actor?.Before(field) ?? field;
+        if (game > 0)
+            field = game;
+        return actor?.After(field) ?? field;
+    }
+
+    public static void Rates()
+    {
+        var timed = new TimedActors();
+        Check(timed.Of(16) == null, "nobody has a speed before one is set");
+        timed.Set([16, 32, 0], .5f);
+        Same((.5f, .5f), (Compute(timed.Of(16), 1, 1), Compute(timed.Of(32), 1, 1)), "whoever is named goes at the rate");
+        Same((true, true), (timed.Of(48) == null, timed.Of(0) == null), "and nobody else, nor someone who isn't there");
+        var first = timed.Of(16);
+        timed.Set([16, 32], .8f);
+        Check(ReferenceEquals(first, timed.Of(16)), "another rate is for the same ones");
+        Near(.8f, Compute(timed.Of(16), .5f, 1), 1e-6f, "and goes on what the game has, not on the last one");
+        Near(.64f, Compute(timed.Of(16), .8f, .8f), 1e-6f, "the game's own speed counts");
+        timed.Set([32], .8f);
+        Same((true, false), (timed.Of(16) == null, timed.Of(32) == null), "one who isn't named any more has none, so the next at that address doesn't get it");
+        timed.Set([32], 1);
+        Check(timed.Of(32) == null, "at 1 nobody is touched");
+        timed.Set([32], .25f);
+        timed.Set([], .25f);
+        Check(timed.Of(32) == null, "nor without anyone");
+    }
+
+    public static void Standing()
+    {
+        var timed = new TimedActors();
+        timed.Set([16], .5f);
+        var field = 1f;
+        for (var frame = 0; frame < 5; frame++)
+            field = Compute(timed.Of(16), field, 1);
+        Same(.5f, field, "frame after frame the rate is there once");
+        for (var frame = 0; frame < 5; frame++)
+            field = Compute(timed.Of(16), field, 0);
+        Same(.5f, field, "also while the game leaves the field alone");
+        timed.Set([16], .25f);
+        Same(.25f, Compute(timed.Of(16), field, 0), "another rate then goes on the game's own speed");
+        // Another plugin's freeze, inside this one or written into the field.
+        Same(0f, timed.Of(16)!.After(0), "a 0 stays one");
+        Same(0f, Compute(timed.Of(16), 0, 0), "for as long as it is there");
+        Same(.25f, Compute(timed.Of(16), 0, 1), "and the rate is back after it");
+        timed.Set([], 1);
+        Same(1f, Compute(timed.Of(16), .25f, 1), "the game's own comes back by itself");
+    }
+
+    /// <summary>A pattern that is found says nothing yet: the function has to be called.</summary>
+    public static void Uncalled()
+    {
+        const long late = HookWatch.Patience;
+        var watch = new HookWatch();
+        Same((false, false), (watch.Look(false, true, true, 100), watch.Works), "before it has run the clips get the speed");
+        Same((false, true), (watch.Look(true, true, true, 116), watch.Works), "from its first run on the timelines do");
+        Same((false, true), (watch.Look(true, false, true, 100_000), watch.Works), "also while something plays");
+
+        watch = new HookWatch();
+        Check(!watch.Look(false, true, false, 0) && !watch.Look(false, true, false, late * 9), "without a character there is nothing to run for");
+        Check(!watch.Look(false, true, true, late * 10) && !watch.Look(false, true, true, late * 11 - 1), "with one it is given some time");
+        Check(!watch.Look(false, true, false, late * 11) && !watch.Look(false, true, true, late * 12) && !watch.Look(false, true, true, late * 13 - 1), "which begins again after a loading screen");
+        Same((true, false), (watch.Look(false, true, true, late * 13), watch.Works), "then it is said, and the clips keep the speed");
+        Check(!watch.Look(false, true, true, late * 30), "only once");
+        Same((false, false), (watch.Look(true, false, true, late * 31), watch.Works), "if it runs after all, not in the middle of an animation");
+        Same((false, true), (watch.Look(true, true, true, late * 32), watch.Works), "but from the next one on");
+    }
+
+    /// <summary>The clips' side of it: they read 1, or the timeline's speed if the game puts that on them. Neither is someone else's.</summary>
+    public static void OnTheClip()
+    {
+        foreach (var (reads, name) in new[] { (1f, "left at 1"), (.5f, "at the timeline's speed") })
+        {
+            var pace = new ClipPace();
+            var elapsed = 0f;
+            for (var frame = 0; frame < 20; frame++, elapsed += .008f)
+                pace.Next([(elapsed, frame == 0 ? 1 : reads)], elapsed, 0, 4, true, rate: .5f);
+            Same((false, false), (pace.Paced, pace.Frozen), $"{name}, a clip is Plappy's");
+            Near(1, pace.Next([(3, reads)], 1, 0, 4, true, rate: .5f)!.Value, 1e-6f, $"{name}, it goes by the clock");
+            pace.Next([(1, reads * 2)], 1, 0, 4, true, rate: .5f, theirs: true);
+            Check(pace.Paced, $"{name}, Slappy's speed on top of it is Slappy's");
+            pace.Next([(1.5f, reads)], 1.25, 0, 4, true, rate: .5f);
+            Check(!pace.Paced, $"{name}, it is Plappy's again when Slappy lets go");
+            // What Keep hands on when the timelines themselves are stopped.
+            Check(pace.Next([(1.5f, 0)], 1.4, 0, 4, true, rate: .5f) == null && pace.Frozen, $"{name}, a stopped timeline isn't moved on");
+        }
+    }
+
+    public static void PropTimes()
+    {
+        static float? At(float prop, float body, float length = 65, bool loops = true, float speed = 1) => PropPace.Time(new(prop, speed, length), new(body, 1, 65), loops);
+
+        Same(18.7f, At(0.1f, 18.7f), "one that begins anew after a redraw goes to where the body is");
+        Same((null, null), (At(18.65f, 18.7f), At(18.78f, 18.7f)), "a few frames apart it is left alone");
+        Same((20f, 20f), (At(20.2f, 20), At(19.8f, 20)), "farther, it is moved, ahead or behind");
+        Same((null, 20f), (At(3, 20, 5.733f), At(3, 20, 65.04f)), "only a clip as long as the body's was made to go with it");
+        Same((null, null), (At(.2f, 64.967f), At(.75f, .3f)), "around a restart, where the prop begins first, both are left to the game");
+        Check(At(64.97f, 20, speed: 0) == null, "one that is over stays at its end");
+        Check(PropPace.Time(new(3, 1, 65), new(20, 0, 65), true) == null, "and beside a body that is held it goes its own way");
+        Same(2f, PropPace.Time(new(1, 1, 4.2f), new(2, 1, 4.2f), false), "the same for one that plays once");
+        Same((null, 1f), (PropPace.Time(new(0, 1, 1.2f), new(.2f, 1, 1.2f), true), PropPace.Time(new(.3f, 1, 2), new(1, 1, 2), true)), "a short one has less of a restart");
+        Check(PropPace.Time(new(0, 1, 0), new(0, 1, 0), true) == null, "nothing for a clip without a length");
+    }
+
+    public static void PropSpeeds()
+    {
+        static float? Of(float prop, float body, float length = 65) => PropPace.Speed(new(3, prop, length), new(3, body, 65));
+
+        Same((.5f, 2f), (Of(1, .5f), Of(1, 2)), "a prop gets the speed of the body's clip");
+        Same((null, null), (Of(1, 1), Of(.5f, .5f)), "which it mostly has");
+        Same(1f, Of(.5f, 1), "and gives it back with the body");
+        Same((.5f, 1f, null), (PropPace.Speed(new(3, 1, 65), new(3, 1, 65), .5f), PropPace.Speed(new(3, .5f, 65), new(3, 2, 65), .5f), PropPace.Speed(new(3, .5f, 65), new(3, 1, 65), .5f)),
+            "with the rate on top when its timeline doesn't go along");
+        Same((null, null, null), (Of(1, .5f, 5.733f), Of(0, .5f), Of(1, 0)), "not one of another length, one that is over, nor beside a body that is held");
+    }
+}

@@ -29,6 +29,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly PenumbraLink penumbra;
     private readonly ModLibrary mods;
     private readonly SlappyLink slappy;
+    private readonly TimelineSpeed timelines;
     private readonly ActorPlayer player;
     private readonly Cast cast;
     private readonly Director director;
@@ -62,7 +63,8 @@ public sealed class Plugin : IDalamudPlugin
         slappy = new SlappyLink(pi, log);
         var heels = new HeelsLink(pi, commands);
         var glamourer = new GlamourerLink(pi, log);
-        player = new ActorPlayer(objects, slappy, log);
+        timelines = new TimelineSpeed(interop, log);
+        player = new ActorPlayer(objects, slappy, timelines, log);
         var presets = new PresetBook(Path.Combine(folder, "partner-presets.json"), Path.Combine(folder, "..", "InstantEdit", "partner-presets.json"));
         var sizes = new SizesLink(pi, log);
         cast = new Cast(config, presets, new PartnerSpawner(client, interop, log), penumbra, mods, glamourer, sizes, player, objects, client, log);
@@ -176,6 +178,7 @@ public sealed class Plugin : IDalamudPlugin
         job.Dispose();
         director.Stop();
         player.ReleaseAll();
+        timelines.Dispose();
         cast.Dispose();
         slappy.Dispose();
         mods.Dispose();

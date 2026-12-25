@@ -135,7 +135,23 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// The slowest the animation can go. The game runs an emote that plays once by the time that really passes, however slow its clip is: it would
     /// put it on again in the middle.
     /// </summary>
-    public float SlowestNow => stage?.People.Any(person => AnimPaths.PoseOf(person.Key).Posture == Posture.Emote && book.Timeline(person.Key) is { Loops: false }) == true ? 1 : MinSpeed;
+    public float SlowestNow => !(SlowOnce && player.Timed) &&
+        stage?.People.Any(person => AnimPaths.PoseOf(person.Key).Posture == Posture.Emote && book.Timeline(person.Key) is { Loops: false }) == true ? 1 : MinSpeed;
+
+    /// <summary>
+    /// Whether an emote that plays once can go slower as well, where the speed goes on the timelines. Not measured in the game yet, so it is off;
+    /// the test tool turns it on for that.
+    /// </summary>
+    public bool SlowOnce { get; set; }
+
+    /// <summary>
+    /// For one test in the game, then it goes: whether Slappy is told the rate also while it goes on the timelines. It has to be if the game puts
+    /// that on the clips as well, where Slappy would take it for their own speed.
+    /// </summary>
+    public bool TellSlappy { get; set; }
+
+    // They are for a test only: none may stay on for the user.
+    private void EndTrials() => SlowOnce = TellSlappy = player.PropRate = false;
 
     /// <summary>What to know about the speeds there are, for the user; null for nothing. Unlike a <see cref="SpeedProblem"/> it can still be set.</summary>
     public string? SpeedNote => SlowestNow > MinSpeed ? "This emote plays once, so it can only go faster." : null;
@@ -171,8 +187,11 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <summary>Whether another plugin sets the speed of a clip in it right now: Slappy's DPS speed, or its climax.</summary>
     public bool PacedElsewhere => startedOn && stage is { } on && on.People.Any(person => person.Index >= 0 && on.Shows(person) && player.Paced(person.Index));
 
-    /// <summary>Whom Slappy was last told the animation's speed for, by object index.</summary>
+    /// <summary>Whom Slappy was last told the animation's speed for, by object index; nobody while it goes on the timelines.</summary>
     public int[] Named { get; private set; } = [];
+
+    // Whose clips go at the animation's speed.
+    private int[] kept = [];
 
     private static long Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
@@ -676,6 +695,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public void Tick()
     {
         var now = Now;
+        player.LookAtTimelines(stage == null, now);
         slappy.Tick(now);
         if (slappy.Peers.Any(peer => peer.Ready))
             mods.Index();
@@ -894,10 +914,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             (copies, nextCopies) = ([], 0);
         holdsPaced = slappy.HoldPaced(indexes);
         // Not whoever is held but goes at their own speed: in another emote, from its first tick on, or a copy in GPose, whose clip nobody here sets.
-        Named = holdsPaced && startedOn ? on.Kept(Named) : [];
+        kept = startedOn ? on.Kept(kept) : [];
         // By the session, whose speed may have changed since the last tick: the clips get that one in this.
+        var rate = (session?.Pace ?? pace).Rate;
+        player.Time(kept, rate);
+        // With it on the timelines the clips have none for Slappy to know of: its own goes on top by itself.
+        Named = holdsPaced && (!player.Timed || TellSlappy) ? kept : [];
         if (holdsPaced)
-            slappy.Pace(Named, (session?.Pace ?? pace).Rate);
+            slappy.Pace(Named, rate);
         else if (!letGo)
             slappy.Hold(indexes);
     }
@@ -1308,6 +1332,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         // Also between two, with nothing left to end.
         carry.Forget();
         switching = null;
+        EndTrials();
         Finish(string.Empty);
     }
 
@@ -1326,6 +1351,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         (LastEnding, Endings) = ((Run, problem ? Ended.Problem : over ? Ended.Over : Ended.Stopped, cause, status), Endings + 1);
         // Before its DPS end, and Slappy's speed with them.
         carry.End(slappy.CanDrive ? slappy.DpsSpeed() : 1, follows, Now);
+        if (!follows)
+            EndTrials();
         NoLoop();
         var ending = stage;
         // Partners who stand already stay; one still on the way was wanted for this only.
@@ -1362,7 +1389,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             redraws.Pay();
         // Slappy first: with the animation's speed still told, it could put that back over their own.
         slappy.LetGo();
-        Named = [];
+        Named = kept = [];
         player.ReleaseAll();
         if (leaves)
             relayUntil = Now + FailureShown;

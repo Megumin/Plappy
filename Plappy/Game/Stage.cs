@@ -443,9 +443,11 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
                 }
                 continue;
             }
-            if (on)
-                player.Keep(person.Index, files.Main, elapsed, rate, person.Lead, timeline.Loops,
-                    people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 } && player.OwnPace(other.Index))?.Index ?? -1);
+            if (!on)
+                continue;
+            player.Keep(person.Index, files.Main, elapsed, rate, person.Lead, timeline.Loops,
+                people.Find(other => other != person && other is { Index: >= 0, Detour: null, OffSince: 0 } && player.OwnPace(other.Index))?.Index ?? -1);
+            player.KeepProps(person.Index, files.Main, rate, timeline.Loops);
         }
         if (now < nextLook)
             return;
