@@ -17,6 +17,7 @@ internal sealed class PlayingView
     // How many seconds into an animation what its start had to say gives way to the playlist's next.
     private const double News = 12;
     private const int Move = 0, Slappy = 1, Playlist = 2;
+    private const string Paced = $"Slappy & Grabby sets the pace right now.\n{SpeedSlider.Animation}";
 
     private static readonly (string Name, FontAwesomeIcon Icon)[] Sections = [("Move", FontAwesomeIcon.ArrowsAlt), ("Slappy", FontAwesomeIcon.Heart), ("Playlist", FontAwesomeIcon.List)];
 
@@ -32,6 +33,8 @@ internal sealed class PlayingView
     private (string? Title, string? Cast) tipFor;
     // How far below its place the line that is being drawn is.
     private float below;
+    // Whether the header has a line for the playlist.
+    private bool told;
 
     /// <summary>Which sections are open: moving, Slappy's, and the playlist.</summary>
     public bool[] Open { get; } = new bool[Sections.Length];
@@ -75,9 +78,9 @@ internal sealed class PlayingView
             if (i == Move)
                 DrawMove(state, ref did);
             else if (i == Playlist)
-                queue.Draw(state.Queue, ref did, true);
+                queue.Draw(state.Queue, ref did, true, !told);
             else
-                slappy.Draw(state.Slappy, ref did, pops);
+                slappy.Draw(state.Slappy, ref did, pops, state.Elapsed == null);
             ImGui.PopID();
         }
         End();
@@ -161,25 +164,34 @@ internal sealed class PlayingView
     private void DrawSecondLine(PlayingState state, float end)
     {
         var palette = Theme.Current.Palette;
+        // It isn't taken away by a click on what is below it: not as the playlist's section opens or closes, nor as the last entry is taken out.
+        told = state.Queue.Items.Count > 0 || told && (Open[Playlist] ||
+            ImGui.IsWindowHovered(ImGuiHoveredFlags.ChildWindows | ImGuiHoveredFlags.AllowWhenBlockedByPopup | ImGuiHoveredFlags.AllowWhenBlockedByActiveItem));
         var status = state.Status.Length > 0;
         if (status && state.StatusIsProblem)
         {
             Wrapped(state.Status, palette.Warning);
             return;
         }
+        var line = state.Status;
         if (state.Queue.Notice is var (text, problem))
         {
-            Wrapped(text, problem ? palette.Warning : palette.Muted);
-            return;
+            if (problem || !told)
+            {
+                Wrapped(text, problem ? palette.Warning : palette.Muted);
+                return;
+            }
+            // What a click on Save says, for one, only takes the place of the line.
+            line = text;
         }
-        var next = state.Queue.Items.Count > 0 && !Open[Playlist] && !(status && state.Elapsed is not >= News);
-        if (!status && !next)
+        var next = told && state.Queue.Notice == null && !(status && state.Elapsed is not >= News);
+        if (line.Length == 0 && !next)
             return;
         var at = ImGui.GetCursorScreenPos();
-        var cut = next ? QueueSection.DrawNext(state.Queue, at, end - at.X) : Paint.CutText(ImGui.GetWindowDrawList(), at, end - at.X, state.Status, palette.Muted, palette.Muted);
+        var cut = next ? QueueSection.DrawNext(state.Queue, at, end - at.X) : Paint.CutText(ImGui.GetWindowDrawList(), at, end - at.X, line, palette.Muted, palette.Muted);
         ImGui.Dummy(new Vector2(end - at.X, ImGui.GetTextLineHeight()));
         if (cut)
-            Ui.Tooltip(next ? state.Queue.Head!.Waiting ?? state.Queue.Head.Title : state.Status);
+            Ui.Tooltip(next ? state.Queue.Head!.Waiting ?? state.Queue.Head.Title : line);
 
         static void Wrapped(string line, Vector4 colour)
         {
@@ -193,21 +205,32 @@ internal sealed class PlayingView
     private void DrawSpeed(PlayingState state, ref PlayingActions did)
     {
         var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        var draw = ImGui.GetWindowDrawList();
         var start = ImGui.GetCursorScreenPos();
         var available = ImGui.GetContentRegionAvail().X;
-        ImGui.SetNextItemWidth(available - ImGui.CalcTextSize("200 %").X - 6 * Theme.Current.Metrics.Scale);
-        did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem) ?? did.Speed;
+        var widest = ImGui.CalcTextSize("200 %").X;
+        // A line for it would come and go as Slappy's speed is dragged below, and take the slider away from the mouse.
+        var paced = state is { PacedElsewhere: true, SpeedProblem: null };
+        ImGui.SetNextItemWidth(available - widest - 14 * scale);
+        did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem, paced ? Paced : null) ?? did.Speed;
         // From the right, so it stays there with fewer digits.
         var percent = FancySlider.Percent(speed.Shown(state.Speed));
-        ImGui.GetWindowDrawList().AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round((ImGui.GetItemRectMin().Y + ImGui.GetItemRectMax().Y - ImGui.GetTextLineHeight()) / 2)),
-            ImGui.GetColorU32(state.SpeedProblem == null ? palette.Text : palette.Disabled), percent);
+        var (top, bottom) = (ImGui.GetItemRectMin().Y, ImGui.GetItemRectMax().Y);
+        draw.AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round((top + bottom - ImGui.GetTextLineHeight()) / 2)),
+            ImGui.GetColorU32(state.SpeedProblem != null ? palette.Disabled : paced ? palette.Muted : palette.Text), percent);
+        if (paced)
+        {
+            Hearts.Draw(draw, new Vector2(start.X + available - widest - 9 * scale, (top + bottom) / 2), 11 * scale, SlappySection.Pink);
+            ImGui.SetCursorScreenPos(new Vector2(start.X + available - widest - 14 * scale, top));
+            ImGui.Dummy(new Vector2(widest + 14 * scale, bottom - top));
+            Ui.Tooltip(Paced);
+        }
         // That it hasn't started yet is only in the slider's tooltip: a line for a moment at every start would have the panel jump.
         if (state.Elapsed == null)
             return;
         if (state.SpeedProblem is { } problem)
             Ui.HintWrapped(problem);
-        else if (state.PacedElsewhere)
-            Ui.HintWrapped("Slappy & Grabby sets the pace right now.");
         else if (state.SpeedNote is { } note)
             Ui.HintWrapped(note);
     }

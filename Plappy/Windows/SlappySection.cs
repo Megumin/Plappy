@@ -21,7 +21,8 @@ internal sealed class SlappySection
     private const int PeoplePerRow = 4;
 
     // Slappy's own colours.
-    private static readonly Vector4 Pink = new(1, .55f, .78f, 1), Receive = new(.72f, .28f, .52f, 1), Give = new(.82f, .50f, .12f, 1), Coral = new(1, .45f, .40f, 1);
+    public static readonly Vector4 Pink = new(1, .55f, .78f, 1);
+    private static readonly Vector4 Receive = new(.72f, .28f, .52f, 1), Give = new(.82f, .50f, .12f, 1), Coral = new(1, .45f, .40f, 1);
 
     private readonly SpeedSlider speed = new("##slappy-speed", "Slappy's speed, for everything you take part in. Right-click for 100 %.", true, Pink, Coral);
 
@@ -35,12 +36,12 @@ internal sealed class SlappySection
     private (string? Giver, string? Receiver) sideFor;
     private string side = string.Empty;
 
-    /// <summary>A climax lets some of <paramref name="hearts"/> fly.</summary>
-    public void Draw(SlappyState state, ref PlayingActions did, HeartParticles hearts)
+    /// <summary>A climax lets some of <paramref name="hearts"/> fly. <paramref name="starting"/>: the animation is about to begin.</summary>
+    public void Draw(SlappyState state, ref PlayingActions did, HeartParticles hearts, bool starting)
     {
         var gap = 4 * Theme.Current.Metrics.Scale;
         var wide = ImGui.GetContentRegionAvail().X;
-        DrawStatus(state);
+        DrawStatus(state, starting);
         var both = Pick(state);
         // In GPose the heart's buttons go by who is picked, also without a DPS.
         var pick = state.Available && both && (state.DpsOn || state.Posed);
@@ -63,13 +64,15 @@ internal sealed class SlappySection
         ImGui.PopTextWrapPos();
     }
 
-    /// <summary>One line where there is something to say.</summary>
-    private static void DrawStatus(SlappyState state)
+    /// <summary>One line where there is something to say. Not that the animation hasn't started yet: the header does, and it is only for a moment.</summary>
+    private static void DrawStatus(SlappyState state, bool starting)
     {
         if (!state.Available)
             Ui.Muted("Needs a newer Slappy & Grabby.");
         else if (state.Problem is { } problem)
         {
+            if (starting)
+                return;
             var warning = Theme.Current.Palette.Warning;
             var wide = ImGui.GetContentRegionAvail().X;
             var cut = Paint.CutText(ImGui.GetWindowDrawList(), ImGui.GetCursorScreenPos(), wide, problem, warning, warning);

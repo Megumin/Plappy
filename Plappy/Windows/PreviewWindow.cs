@@ -152,6 +152,7 @@ internal sealed class PreviewWindow : ToolWindow
                 running.Add(dps);
         }
         state.Slappy.Speed = did.DpsSpeed ?? state.Slappy.Speed;
+        state.PacedElsewhere = running.Count > 0 && state.Slappy.Speed != 1;
         rests = did.Heart?.Button == 0 ? 15 : Math.Max(0, rests - ImGui.GetIO().DeltaTime);
         state.Slappy.Hearts = running.Count == 0 ? 0 : rests > 0 ? 14 : 15;
     }

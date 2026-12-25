@@ -24,8 +24,11 @@ internal sealed class SpeedSlider(string id, string tip, bool small = false, Vec
     /// <summary>The speed to show.</summary>
     public float Shown(float speed) => asked ?? speed;
 
-    /// <summary>As wide as the item width. The speed to ask for in this frame, or null; <paramref name="why"/> is said while it is disabled.</summary>
-    public float? Draw(float speed, float min, float max, bool enabled, string? why)
+    /// <summary>
+    /// As wide as the item width. The speed to ask for in this frame, or null; <paramref name="why"/> is said while it is disabled, and
+    /// <paramref name="note"/> in place of the usual tip.
+    /// </summary>
+    public float? Draw(float speed, float min, float max, bool enabled, string? why, string? note = null)
     {
         var now = Environment.TickCount64;
         var shown = Shown(speed);
@@ -35,7 +38,7 @@ internal sealed class SpeedSlider(string id, string tip, bool small = false, Vec
             (asked, until) = (shown, now + Patience);
         else if (asked is { } value && (MathF.Abs(value - speed) < Close || now >= until))
             asked = null;
-        if (!dragged && (enabled ? tip : why) is { } text)
+        if (!dragged && (enabled ? note ?? tip : why) is { } text)
             Ui.Tooltip(text);
         return changed ? shown : null;
     }

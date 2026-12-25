@@ -152,7 +152,7 @@ internal sealed class PlayingDock
         ImGui.SetNextWindowSizeConstraints(new Vector2(wide, 0), new Vector2(wide, float.MaxValue));
         if (!ImGui.BeginPopup("##entries"))
             return;
-        queue.Draw(state.Queue, ref did, false);
+        queue.Draw(state.Queue, ref did, false, true);
         ImGui.EndPopup();
     }
 }

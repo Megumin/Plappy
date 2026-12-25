@@ -20,15 +20,20 @@ internal sealed class QueueSection
     private IReadOnlyList<QueueItem>? wordsFor;
     private string name = string.Empty;
 
-    /// <summary>With <paramref name="add"/>, a button goes to the library for more; there, it isn't needed.</summary>
-    public void Draw(QueueState state, ref PlayingActions did, bool add)
+    /// <summary>
+    /// With <paramref name="add"/>, a button goes to the library for more; there, it isn't needed. <paramref name="next"/>: whether to say what is
+    /// next, where nothing above does.
+    /// </summary>
+    public void Draw(QueueState state, ref PlayingActions did, bool add, bool next)
     {
-        var at = ImGui.GetCursorScreenPos();
         var wide = ImGui.GetContentRegionAvail().X;
-        var cut = DrawNext(state, at, wide);
-        ImGui.Dummy(new Vector2(wide, ImGui.GetTextLineHeight()));
-        if (cut)
-            Ui.Tooltip(state.Head!.Waiting ?? state.Head.Title);
+        if (next)
+        {
+            var cut = DrawNext(state, ImGui.GetCursorScreenPos(), wide);
+            ImGui.Dummy(new Vector2(wide, ImGui.GetTextLineHeight()));
+            if (cut)
+                Ui.Tooltip(state.Head!.Waiting ?? state.Head.Title);
+        }
         if (state.Items.Count > 0)
             DrawRows(state, ref did.Queue);
         for (var i = 0; i < state.More.Count; i++)
