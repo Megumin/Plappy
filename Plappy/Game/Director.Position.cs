@@ -189,7 +189,7 @@ internal sealed unsafe partial class Director
         entry = (played.Animation.Id, played.Mine, host);
         // One saved with someone else starting it may be out of reach from this host, where nobody can be placed and the answer isn't read.
         if (library.Note(played.Animation.Id) is { } note && note.Spots.TryGetValue(played.Mine, out var spot) && spot.From(host) is var mine &&
-            new Vector3(mine.Left, mine.Up, mine.Forward).Length() <= LineUp.Reach)
+            new Vector3(mine.Left, mine.Up, mine.Forward).Length() <= LineUp.Reach + .01f)
             you.Place = (ownSpot = mine).Value;
     }
 

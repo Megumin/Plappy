@@ -69,6 +69,9 @@ internal sealed class SlappyLink : IDisposable
     /// <summary>Whether a Slappy with animation sync is loaded.</summary>
     public bool Ready { get; private set; }
 
+    /// <summary>Whether Slappy is loaded this very moment, not as of the last <see cref="Tick"/>: one loaded anew has forgotten every animation.</summary>
+    public bool Loaded => version.HasFunction;
+
     /// <summary>Whether DPS is switched on in Slappy: enough for one in GPose.</summary>
     public bool DpsOn { get; private set; }
 

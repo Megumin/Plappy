@@ -34,6 +34,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private const long FailureShown = 4000, CarrierRepeat = 9000, FindRepeat = 1500, SendRetry = 6000, HeightRepeat = 500, HoldTime = 5000, DrawLimit = 10_000;
     // Slappy is back at its relay within 2 to 4 seconds, and names everyone again a little later.
     private const long Patience = 8000;
+    private const string Lost = "Slappy & Grabby lost its connection.";
     // Emotes hardly anyone plays, whose files stand in for a partner's while the sync plugins carry them. Upper body ones: they play over a
     // pose without ending it.
     private static readonly string[] Carriers = ["emote/u_make_act", "emote/u_act_emot04", "emote/u_act_emot07", "emote/u_act_emot14", "emote/u_act_emot19"];
@@ -887,9 +888,11 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             lostSince = 0;
         else if (lostSince == 0)
             lostSince = now;
-        if (lostSince != 0 && (!startedOn || now - lostSince > Patience))
+        // Only a lost connection is waited out. A Slappy that was unloaded knows nothing of the animation when it is back, and the partner's has
+        // ended it by then.
+        if (!slappy.Loaded || lostSince != 0 && (!startedOn || now - lostSince > Patience))
         {
-            Finish("Slappy & Grabby lost its connection.", true);
+            Finish(Lost, true);
             return false;
         }
         if (lostSince == 0 && slappy.Asked != askedLast)
@@ -1018,7 +1021,10 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 session.Declined(uid);
             else
                 session.Gone(uid);
-            if (session.Stage == SessionStage.Ended)
+            // Slappy gives everyone up a few seconds into a lost connection, sooner than Plappy would: that is why it ends then.
+            if (session.Stage == SessionStage.Ended && session.Ending.Length == 0 && lostSince != 0)
+                Finish(Lost, true);
+            else if (session.Stage == SessionStage.Ended)
                 Finish(session.Ending, session.Ending.Length > 0);
             return;
         }
