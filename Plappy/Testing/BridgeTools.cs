@@ -84,7 +84,13 @@ internal sealed unsafe class BridgeTools : IDisposable
               "name": { "type": "string", "description": "keep: a first and last name, like a player's." },
               "collection": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Penumbra collection." },
               "design": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Glamourer design." },
-              "profile": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Customize+ profile." } } } }
+              "profile": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "description": "keep: the Customize+ profile." } } } },
+          { "name": "plappy_pictures",
+            "description": "The picture job as a trial run: each animation is played as the job plays it (your copy and new partners by the settings, moved to the pictured part, the game's UI hidden meanwhile), but no picture is taken and nothing is saved. trial starts one in GPose for these animations and returns problem (null when it began). state (default) returns running, done, total, made, message, skipped (name, why) and shots: for each animation that got as far as the picture, its id, the object indexes of who played, and of every partner of Plappy's standing then; one standing without playing would be in the picture. stop ends it.",
+            "writes": { "action": ["trial", "stop"] },
+            "inputSchema": { "type": "object", "properties": {
+              "action": { "type": "string", "enum": ["state", "trial", "stop"], "description": "Default state." },
+              "ids": { "type": "array", "items": { "type": ["string", "integer"] }, "description": "trial: animation ids from plappy_animations, in the order to play them." } } } }
         ]
         """;
 
@@ -117,6 +123,7 @@ internal sealed unsafe class BridgeTools : IDisposable
                 "plappy_gpose" when Text(arguments, "action") == "play" => Play(arguments),
                 "plappy_gpose" => Answer(() => GPose(arguments)),
                 "plappy_presets" => Answer(() => Presets(arguments)),
+                "plappy_pictures" => Answer(() => PictureTrial(arguments)),
                 _ => throw new ArgumentException($"Plappy has no test tool '{tool}'."),
             };
         }
@@ -235,6 +242,38 @@ internal sealed unsafe class BridgeTools : IDisposable
                 throw new ArgumentException($"plappy_gpose has no action '{other}'.");
         }
         return State();
+    }
+
+    /// <summary>The picture job without its pictures: who would have been in each.</summary>
+    private object PictureTrial(JsonObject arguments)
+    {
+        string? problem = null;
+        switch (Text(arguments, "action") ?? "state")
+        {
+            case "state":
+                break;
+            case "trial":
+                if (arguments["ids"] is not JsonArray ids)
+                    throw new ArgumentException("ids is missing.");
+                problem = job.Start(ids.Select(id => id?.ToString() ?? string.Empty), true);
+                break;
+            case "stop":
+                job.Stop();
+                break;
+            case var other:
+                throw new ArgumentException($"plappy_pictures has no action '{other}'.");
+        }
+        return new
+        {
+            problem,
+            running = job.Running,
+            done = job.Done,
+            total = job.Total,
+            made = job.Made,
+            message = job.Message,
+            skipped = job.Skipped.Select(skip => new { name = skip.Name, why = skip.Why }),
+            shots = job.Shots.Select(shot => new { id = shot.Id, played = shot.Played, standing = shot.Standing }),
+        };
     }
 
     /// <summary>What the Play here button does. Its clips are read over some frames, so this stays on the bridge's thread and asks again.</summary>

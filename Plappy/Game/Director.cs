@@ -187,6 +187,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         return null;
     }
 
+    /// <summary>The object indexes of Plappy's partners that stand in GPose now, for the picture job's trial run.</summary>
+    public int[] Standing() => [.. cast.Actors.Where(actor => actor.Index >= 0).Select(actor => actor.Index)];
+
     /// <summary>Removes the partners that were added for pictures.</summary>
     public void RemovePictured()
     {

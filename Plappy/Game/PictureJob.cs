@@ -45,7 +45,16 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
     /// <summary>The animations that got no picture, with why.</summary>
     public List<(string Name, string Why)> Skipped { get; } = [];
 
-    public string? Start(IEnumerable<string> animations)
+    /// <summary>
+    /// What a trial run would have pictured: the animation, who played it, and every partner of Plappy's standing then, by object index. A
+    /// partner that stands without playing would be in the picture.
+    /// </summary>
+    public List<(string Id, int[] Played, int[] Standing)> Shots { get; } = [];
+
+    // For tests: everything but the picture itself, which would replace one of the user's.
+    private bool trial;
+
+    public string? Start(IEnumerable<string> animations, bool trial = false)
     {
         if (!client.IsGPosing)
             return "Enter GPose first, and point the camera at your character.";
@@ -55,6 +64,8 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         if (queue.Count == 0)
             return "Nothing here needs a picture.";
         (at, Made, playing, looked, since, Message) = (0, 0, false, false, Environment.TickCount64, string.Empty);
+        this.trial = trial;
+        Shots.Clear();
         Skipped.Clear();
         Running = true;
         HideUi(true);
@@ -163,6 +174,13 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         if (Crop() is not { } crop)
         {
             Skip("someone is outside the picture; move the camera");
+            return;
+        }
+        if (trial)
+        {
+            Shots.Add((queue[at], [.. director.People.Select(person => person.Index)], director.Standing()));
+            Made++;
+            Next();
             return;
         }
         cancel = new CancellationTokenSource();
