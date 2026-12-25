@@ -208,18 +208,24 @@ internal static class LibraryScenarios
             var store = new LibraryStore(path);
             var (first, third) = (new Placement(.1f, .2f, .3f, 40), new Placement(1, 0, 0, -90));
             store.Edit("Hug|a", note => (note.Offsets[0], note.Offsets[2], note.Spots[2]) = (first, third, first));
+            store.Edit("Hug|b", note => note.Places[2] = third);
             store.Save();
             var again = new LibraryStore(path);
             again.Load();
             Check(again.Note("Hug|a") is { } kept && kept.Offsets[0] == first && kept.Offsets[2] == third && kept.Spots[2] == first, "saved places come back");
             again.Edit("Hug|a", note => note.MoveRoles([0, 2, -1]));
             Check(again.Note("Hug|a") is { Offsets.Count: 2, Spots.Count: 1 } moved && moved.Offsets[1] == third && moved.Spots[1] == first, "they go along when a role before them is removed");
+            Check(again.Note("Hug|b") is { Spots.Count: 0 } group && group.Places[2] == third, "those for GPose come back by themselves");
+            again.Edit("Hug|b", note => note.MoveRoles([0, 2, -1]));
+            Check(again.Note("Hug|b") is { Places.Count: 1 } shifted && shifted.Places[1] == third, "and go along too");
             again.Edit("Hug|a", note => note.MoveRoles([]));
+            again.Edit("Hug|b", note => note.MoveRoles([]));
             again.Save();
             Same(null, again.Note("Hug|a"), "nothing is left without them");
+            Same(null, again.Note("Hug|b"), "nor without those for GPose");
             File.WriteAllText(path, "{ \"Version\": 1, \"Animations\": { \"Hug|a\": { \"Favourite\": true } } }");
             again.Load();
-            Check(again.Note("Hug|a") is { Favourite: true, Offsets.Count: 0, Spots.Count: 0 }, "a file from before them is read");
+            Check(again.Note("Hug|a") is { Favourite: true, Offsets.Count: 0, Spots.Count: 0, Places.Count: 0 }, "a file from before them is read");
         }
         finally
         {

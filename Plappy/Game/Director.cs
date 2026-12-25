@@ -415,6 +415,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         // Files put on one of them would come to the other, and another plugin's actor isn't Plappy's to make someone of their own.
         if (order.Where(i => on.Partners[i] == null).GroupBy(i => Root(indexes[i])).Select(same => same.ToList()).FirstOrDefault(same => same.Count > 1) is [var one, var other, ..])
             return $"{on.Names[one]} and {on.Names[other]} are one character to Penumbra, so only one of them can take a role. Add a copy as a partner instead.";
+        var spots = GroupSpots.Of(on.Animation, library.Note(on.Animation.Id)?.Places);
         var making = new Stage(book, penumbra, cast, player, objects, log);
         for (var i = 0; i < order.Count; i++)
         {
@@ -427,7 +428,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             {
                 Name = on.Names[role],
                 Key = files.Key,
-                Place = Placement.Of(part).From(Placement.Of(first)),
+                Place = spots[role].From(spots[anchor]),
                 Lead = part.Lead - first.Lead,
                 You = on.Picks[role] is CastPick.You,
                 Cast = on.Partners[role],
@@ -438,6 +439,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         // Only now: until then there is still this to end when it can't begin.
         (stage, casting) = (making, null);
+        group = (on.Animation, order, spots[anchor]);
         Say("Getting ready…");
         Set(making, on.Plan, order, races);
         return null;

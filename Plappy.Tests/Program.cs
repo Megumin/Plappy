@@ -108,6 +108,8 @@ Support.Run(GroupScenarios.ByHand);
 Support.Run(GroupScenarios.WithTheAnchor);
 Support.Run(GroupScenarios.Slowly);
 Support.Run(GroupScenarios.Lifted);
+Support.Run(GroupScenarios.Kept);
+Support.Run(GroupScenarios.NotKept);
 Support.Run(PresetScenarios.Book);
 Support.Run(AssignmentScenarios.Taken);
 Support.Run(AssignmentScenarios.Again);

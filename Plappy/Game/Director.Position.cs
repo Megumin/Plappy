@@ -23,6 +23,8 @@ internal sealed unsafe partial class Director
     private Placement givenSpot;
     private bool moving;
     private (Vector3 At, float Yaw, Vector3 Offset, float Turn) movedTo;
+    // In GPose: the animation as it plays there, the role of each of its people, and the spot of the first one's, whom the others are placed from.
+    private (PairAnimation Animation, List<int> Order, Placement Anchor)? group;
 
     private bool Joined => session is { Host: false } && stage != null;
 
@@ -128,9 +130,41 @@ internal sealed unsafe partial class Director
         library.Save();
     }
 
+    /// <summary>Whether everyone's places can be kept now: it plays in GPose, with others, and the library still has it with these roles.</summary>
+    public bool CanSaveLineUp => startedOn && group is { Order.Count: > 1 } playing && library.Find(playing.Animation.Id)?.Roles.Count == playing.Order.Count;
+
+    /// <summary>Keeps where everyone in GPose stands now with the animation. The anchor's own place stays as it is: the others go by it.</summary>
+    public void SaveLineUp()
+    {
+        if (!CanSaveLineUp || group is not { } playing)
+            return;
+        var kept = GroupSpots.Kept(playing.Anchor, stage!.People.Zip(playing.Order, (person, role) => (role, person.Place)).Skip(1));
+        library.Edit(playing.Animation.Id, note =>
+        {
+            foreach (var (role, place) in kept)
+                note.Places[role] = place;
+        });
+        library.Save();
+    }
+
+    /// <summary>Forgets everyone's places in GPose. While it plays there, they go back to where the animation has them.</summary>
+    public void ForgetLineUp(string animation)
+    {
+        library.Edit(animation, note => note.Places.Clear());
+        library.Save();
+        if (group is not { } playing || playing.Animation.Id != animation)
+            return;
+        var spots = GroupSpots.Of(playing.Animation, null);
+        var anchor = spots[playing.Order[0]];
+        foreach (var (person, role) in stage!.People.Zip(playing.Order))
+            person.Place = spots[role].From(anchor);
+        group = playing with { Anchor = anchor };
+    }
+
     private void ForgetEntry()
     {
         entry = null;
+        group = null;
         savedOffset = ownSpot = null;
         givenSpot = default;
         lastOffset = null;
@@ -153,8 +187,10 @@ internal sealed unsafe partial class Director
             return;
         var host = played.HostPlace(packet);
         entry = (played.Animation.Id, played.Mine, host);
-        if (library.Note(played.Animation.Id) is { } note && note.Spots.TryGetValue(played.Mine, out var spot))
-            you.Place = (ownSpot = spot.From(host)).Value;
+        // One saved with someone else starting it may be out of reach from this host, where nobody can be placed and the answer isn't read.
+        if (library.Note(played.Animation.Id) is { } note && note.Spots.TryGetValue(played.Mine, out var spot) && spot.From(host) is var mine &&
+            new Vector3(mine.Left, mine.Up, mine.Forward).Length() <= LineUp.Reach)
+            you.Place = (ownSpot = mine).Value;
     }
 
     /// <summary>Puts the saved offset on once you are in the emote: Simple Heels takes it off with another one.</summary>

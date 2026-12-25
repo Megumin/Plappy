@@ -32,12 +32,18 @@ internal sealed class AnimationNote
     /// <summary>By role, where you stand when someone else starts it: from the first role's spot, in place of what the animation says.</summary>
     public Dictionary<int, Placement> Spots { get; set; } = [];
 
-    public bool Empty => !Favourite && Categories.Count == 0 && Picture == null && Custom == null && !Hidden && Offsets.Count == 0 && Spots.Count == 0;
+    /// <summary>
+    /// By role, where they stand in GPose, in place of what the animation says as it plays there. Not one of the <see cref="Spots"/>: those go
+    /// by where a live host stands, who may have a role turned round.
+    /// </summary>
+    public Dictionary<int, Placement> Places { get; set; } = [];
+
+    public bool Empty => !Favourite && Categories.Count == 0 && Picture == null && Custom == null && !Hidden && Offsets.Count == 0 && Spots.Count == 0 && Places.Count == 0;
 
     /// <summary>The roles were changed: <paramref name="from"/> holds where each was before, -1 for a new one. The saved places go along.</summary>
     public void MoveRoles(IReadOnlyList<int> from)
     {
-        (Offsets, Spots) = (Moved(Offsets), Moved(Spots));
+        (Offsets, Spots, Places) = (Moved(Offsets), Moved(Spots), Moved(Places));
 
         Dictionary<int, Placement> Moved(Dictionary<int, Placement> places) => from.Index().Where(role => places.ContainsKey(role.Item)).ToDictionary(role => role.Index, role => places[role.Item]);
     }

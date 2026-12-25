@@ -142,6 +142,27 @@ internal sealed partial class LibraryWindow
         saveConfig();
     }
 
+    /// <summary>That everyone's places are saved, and the button that saves them while it plays.</summary>
+    private void DrawPlaces(PairAnimation animation)
+    {
+        var kept = library.Note(animation.Id) is { Places.Count: > 0 };
+        // The picture job plays them too, but nobody poses there.
+        var playing = director.CanSaveLineUp && director.PlayingId == animation.Id && !job.Running;
+        if (kept || playing)
+            ImGui.Spacing();
+        if (kept)
+        {
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted("Places are saved");
+            Ui.Tooltip("Where everyone stands when you play it in GPose.");
+            ImGui.SameLine();
+            if (Ui.GhostIconButton("forget-places", FontAwesomeIcon.Trash, "Forget them"))
+                director.ForgetLineUp(animation.Id);
+        }
+        if (playing && Ui.IconTextButton(FontAwesomeIcon.Save, "Save places", "Keeps where everyone stands now with this animation in GPose. Move them with your posing plugin first."))
+            director.SaveLineUp();
+    }
+
     /// <summary>The partners Plappy added. Removing one that plays ends the animation.</summary>
     private void DrawCast()
     {

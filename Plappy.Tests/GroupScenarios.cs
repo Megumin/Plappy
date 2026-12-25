@@ -119,4 +119,55 @@ internal static class GroupScenarios
         Check(place == Facing, "a slow anchor is no move of theirs");
         Same(Spot(anchor, Facing), here, "and they keep up");
     }
+
+    // Three roles, the second turned round and nudged.
+    private static readonly PairAnimation Three = new() { Roles = [new AnimRole { Up = .1f }, new AnimRole { Left = .05f, Forward = .2f, Turn = 180 }, new AnimRole { Forward = -1, Turn = 30 }] };
+
+    /// <summary>Where everyone stands from the anchor as it begins.</summary>
+    private static Placement[] Begun(int anchor, Dictionary<int, Placement> kept)
+    {
+        var spots = GroupSpots.Of(Three, kept);
+        return [.. spots.Select(spot => spot.From(spots[anchor]))];
+    }
+
+    private static void Same(Placement expected, Placement actual, string name) => Same(Spot(Anchor, expected), Spot(Anchor, actual), name);
+
+    /// <summary>Places saved in GPose are the same ones the next time, whoever is the anchor.</summary>
+    public static void Kept()
+    {
+        Placement[] moved = [new(.3f, 0, .4f, 170), new(-.2f, .1f, .6f, -100), new(1, -.05f, -.7f, 45)];
+        for (var anchor = 0; anchor < 3; anchor++)
+            foreach (var before in new Dictionary<int, Placement>[] { [], new() { [anchor] = new(.5f, .2f, 1.5f, -70) } })
+            {
+                var name = $"role {anchor} as the anchor, {(before.Count == 0 ? "without" : "with")} a place of its own";
+                var others = Enumerable.Range(0, 3).Where(role => role != anchor).ToList();
+                var saved = GroupSpots.Kept(GroupSpots.Of(Three, before)[anchor], others.Select(role => (role, moved[role])));
+                Check(saved.Count == 2 && !saved.ContainsKey(anchor), $"{name}: only the others' are saved");
+                var after = new Dictionary<int, Placement>(before);
+                foreach (var (role, place) in saved)
+                    after[role] = place;
+                var again = Begun(anchor, after);
+                foreach (var role in others)
+                    Same(moved[role], again[role], $"{name}: role {role} is back");
+
+                // With someone else as the anchor the group looks the same.
+                var other = Begun(others[0], after);
+                Same(moved[others[1]].From(moved[others[0]]), other[others[1]], $"{name}: also from role {others[0]}");
+                Same(default(Placement).From(moved[others[0]]), other[anchor], $"{name}: with the first anchor where they were");
+            }
+    }
+
+    public static void NotKept()
+    {
+        for (var anchor = 0; anchor < 3; anchor++)
+        {
+            var none = Begun(anchor, []);
+            for (var role = 0; role < 3; role++)
+                Same(Placement.Of(Three.Roles[role]).From(Placement.Of(Three.Roles[anchor])), none[role], $"nothing saved: role {role} from {anchor} as the animation has it");
+        }
+        var place = new Placement(0, 0, 2, 0);
+        var one = GroupSpots.Of(Three, new Dictionary<int, Placement> { [1] = place, [7] = place });
+        Check(one.Length == 3 && one[1] == place && one[0] == Placement.Of(Three.Roles[0]) && one[2] == Placement.Of(Three.Roles[2]), "a role without a saved place stands as the animation has it");
+        Check(GroupSpots.Of(Three, null).SequenceEqual(Three.Roles.Select(Placement.Of)), "and everyone without any");
+    }
 }

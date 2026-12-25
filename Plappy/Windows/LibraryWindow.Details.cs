@@ -73,6 +73,8 @@ internal sealed partial class LibraryWindow
         DrawFacing(animation);
         DrawDps(animation, plan);
         DrawSaved(animation);
+        if (inGPose())
+            DrawPlaces(animation);
         ImGui.Spacing();
         DrawPlayButtons(animation, plan);
 
