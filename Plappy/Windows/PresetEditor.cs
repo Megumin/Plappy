@@ -3,6 +3,7 @@ using Dalamud.Interface;
 using LinkUi;
 using Plappy.Game;
 using Plappy.Library;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -19,9 +20,20 @@ internal sealed class PresetEditor(PresetBook presets, Cast cast, PenumbraLink p
 
     public void Draw()
     {
-        Ui.SectionHeader("Partner presets");
+        using (Card.Open("Partner presets", FontAwesomeIcon.UserFriends))
+            DrawOwn();
+        var others = presets.Others;
+        if (others.Count == 0)
+            return;
+        ImGui.Spacing();
+        using (Card.Open("Presets from Instant Edit", FontAwesomeIcon.Copy))
+            DrawOthers(others);
+    }
+
+    private void DrawOwn()
+    {
         if (presets.Store.Problem is { } broken)
-            Ui.Banner("preset-problem", Severity.Warning, broken);
+            Notice.Draw(Severity.Warning, broken);
         foreach (var preset in presets.Own.ToList())
         {
             if (editing?.Id == preset.Id)
@@ -45,20 +57,23 @@ internal sealed class PresetEditor(PresetBook presets, Cast cast, PenumbraLink p
         }
         if (editing is { } added && presets.Own.All(preset => preset.Id != added.Id))
             DrawEditor(added);
-        else if (editing == null && Ui.IconTextButton(FontAwesomeIcon.Plus, "Add a preset", "A partner to add in GPose, with a name and a look of their own."))
-            Edit(new PartnerPreset(Guid.NewGuid(), string.Empty, null, null, null));
+        else if (editing == null)
+        {
+            if (Chip.Draw("Add a preset", "Add a preset", false, icon: FontAwesomeIcon.Plus))
+                Edit(new PartnerPreset(Guid.NewGuid(), string.Empty, null, null, null));
+            Ui.Tooltip("A partner to add in GPose, with a name and a look of their own.");
+        }
         Ui.HintWrapped("While a partner is in GPose, their preset's collection is assigned to their name in Penumbra. It is taken back when they go.");
+    }
 
-        var others = presets.Others;
-        if (others.Count == 0)
-            return;
-        ImGui.Spacing();
-        Ui.SectionHeader("Presets from Instant Edit");
+    private void DrawOthers(IReadOnlyList<PartnerPreset> others)
+    {
         foreach (var preset in others)
         {
             var problem = PartnerPreset.Problem(preset.Name, presets.Own, preset.Id, yourName());
-            if (Ui.IconTextButton(FontAwesomeIcon.Copy, $"Copy to Plappy##{preset.Id}", problem ?? "Yours to change here, without changing it in Instant Edit.", enabled: problem == null))
+            if (Chip.Draw($"Copy to Plappy##{preset.Id}", "Copy to Plappy", false, problem == null, icon: FontAwesomeIcon.Copy))
                 presets.Store.Keep(preset);
+            Ui.Tooltip(problem ?? "Yours to change here, without changing it in Instant Edit.");
             ImGui.SameLine();
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(preset.Name);
@@ -74,12 +89,12 @@ internal sealed class PresetEditor(PresetBook presets, Cast cast, PenumbraLink p
     private void DrawEditor(PartnerPreset preset)
     {
         ImGui.PushID("preset-editor");
-        ImGui.Separator();
+        Heading.Rule();
         var name = preset.Name;
         Ui.LabeledInput("Name", "##name", ref name, 40, "First Last", "The partner's name in GPose. Penumbra and Glamourer tell them apart by it.");
         var problem = PartnerPreset.Problem(name, presets.Own, preset.Id, yourName());
         if (problem != null)
-            Ui.HintWrapped(problem);
+            Notice.Draw(Severity.Warning, problem);
         editing = preset = preset with
         {
             Name = name,
@@ -87,16 +102,16 @@ internal sealed class PresetEditor(PresetBook presets, Cast cast, PenumbraLink p
             Design = Pick("Design", "The Glamourer design they wear.", "None", preset.Design, designs),
             Profile = Pick("Profile", "The Customize+ profile with their body sizes.", "None", preset.Profile, profiles),
         };
-        if (Ui.PrimaryButton("Save", FontAwesomeIcon.Check, problem == null))
+        if (Chip.Draw("Save", "Save", true, problem == null, icon: FontAwesomeIcon.Check))
         {
             presets.Store.Keep(preset);
             cast.RemoveMade(preset.Id);
             editing = null;
         }
         ImGui.SameLine();
-        if (ImGui.Button("Cancel"))
+        if (Chip.Draw("Cancel", "Cancel", false))
             editing = null;
-        ImGui.Separator();
+        Heading.Rule();
         ImGui.PopID();
     }
 

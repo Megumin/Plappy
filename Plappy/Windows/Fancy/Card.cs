@@ -15,13 +15,32 @@ internal static class Card
 
     private static Vector2 start;
     private static float wide, regionEnd, workEnd;
+    private static bool pushed;
 
-    /// <summary>A width of 0 takes what is left of the line. The space left inside (<c>GetContentRegionAvail</c>, wrapped text) ends at its padding.</summary>
-    public static void Begin(string id, string title, FontAwesomeIcon icon, float width = 0)
+    /// <summary>Ends the card that <see cref="Open"/> began.</summary>
+    public readonly ref struct Scope : IDisposable
+    {
+        public void Dispose() => End();
+    }
+
+    /// <summary>A card for a using. What is in it keeps the ids it would have without one.</summary>
+    public static Scope Open(string title, FontAwesomeIcon icon)
+    {
+        Begin(null, title, icon);
+        return default;
+    }
+
+    /// <summary>
+    /// A width of 0 takes what is left of the line. The space left inside (<c>GetContentRegionAvail</c>, wrapped text) ends at its padding. With
+    /// an id, the items in it are found under it.
+    /// </summary>
+    public static void Begin(string? id, string title, FontAwesomeIcon icon, float width = 0)
     {
         var scale = Theme.Current.Metrics.Scale;
         var draw = ImGui.GetWindowDrawList();
-        ImGui.PushID(id);
+        pushed = id != null;
+        if (id != null)
+            ImGui.PushID(id);
         start = ImGui.GetCursorScreenPos();
         wide = width > 0 ? width : Math.Max(1, ImGui.GetContentRegionAvail().X);
         // The panel goes behind the content, once its height is known.
@@ -60,6 +79,7 @@ internal static class Card
         // The card itself is the item the next one goes below or beside.
         ImGui.SetCursorScreenPos(start);
         ImGui.Dummy(size);
-        ImGui.PopID();
+        if (pushed)
+            ImGui.PopID();
     }
 }

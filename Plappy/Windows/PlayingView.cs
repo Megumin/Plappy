@@ -204,6 +204,9 @@ internal sealed class PlayingView
             ImGui.PushID(i);
             if (Chip.Draw("##who", state.Movable[i], i == state.Who, size: new Vector2(wide, 0)))
                 did.Who = i;
+            // By the name without the role before it.
+            if (ImGui.IsItemHovered())
+                Ui.Tooltip(i == 0 ? "Moves everyone together." : $"Moves only {state.Movable[i][(state.Movable[i].LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.");
             ImGui.PopID();
         }
 

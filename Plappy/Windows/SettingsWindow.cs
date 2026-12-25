@@ -1,7 +1,9 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using LinkUi;
 using Plappy.Game;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -32,7 +34,24 @@ internal sealed class SettingsWindow : ToolWindow
 
     protected override void DrawContent()
     {
-        Ui.SectionHeader("Playing");
+        using var _ = Style.Override().Var(ImGuiStyleVar.FrameRounding, 6 * Theme.Current.Metrics.Scale);
+        using (Card.Open("Playing", FontAwesomeIcon.Play))
+            DrawPlaying();
+        ImGui.Spacing();
+        using (Card.Open("Finding animations", FontAwesomeIcon.Search))
+            DrawFinding();
+        ImGui.Spacing();
+        using (Card.Open("Previews", FontAwesomeIcon.Image))
+            DrawPreviews();
+        ImGui.Spacing();
+        using (Card.Open("Partner in GPose", FontAwesomeIcon.Camera))
+            DrawPartner();
+        ImGui.Spacing();
+        presets.Draw();
+    }
+
+    private void DrawPlaying()
+    {
         Check("Use your real emotes and poses", config.RealEmotes, on => config.RealEmotes = on,
             "Your character does the emote or pose for real when you have it, so everyone around sees it. Off, it only plays for people with Plappy.");
         Check("Repeat emotes that play once", config.Repeat, on => config.Repeat = on,
@@ -48,9 +67,10 @@ internal sealed class SettingsWindow : ToolWindow
         Ui.HintWrapped(slappy.Ready
             ? "Who may play animations with you is set in Slappy & Grabby: Animation sync, for everyone and for each pair."
             : "Playing with others needs Slappy & Grabby with animation sync. Its permissions decide who may ask you.");
+    }
 
-        ImGui.Spacing();
-        Ui.SectionHeader("Finding animations");
+    private void DrawFinding()
+    {
         var folders = config.PartnerFolders;
         if (Ui.LabeledInput("Partner folders", "##partner-folders", ref folders, 200, "Go by the mods' names",
                 "Mods in these folders of Penumbra's mod list are partner animations, whatever they are called. # is the number of people: #P is 2P, 3P and so on, and 1P is for one. Commas go between several. Mods anywhere else go by their names."))
@@ -60,13 +80,14 @@ internal sealed class SettingsWindow : ToolWindow
             save();
             rescan();
         }
+    }
 
-        ImGui.Spacing();
-        Ui.SectionHeader("Previews");
+    private void DrawPreviews()
+    {
         Check("Always move the wireframes", config.MoveWires, on => config.MoveWires = on, "Off, a wireframe moves while the mouse is on it.");
         var at = config.PictureAt * 100;
         Ui.Label("Picture taken at", "How far into the animation a GPose picture is taken.");
-        if (Ui.Slider("##picture-at", ref at, 0, 100, "0 %"))
+        if (Ui.Slider("##picture-at", ref at, 0, 100, "0 '%'"))
             config.PictureAt = at / 100;
         SaveAfterEdit();
         var wait = config.PictureWait;
@@ -74,9 +95,10 @@ internal sealed class SettingsWindow : ToolWindow
         if (Ui.Slider("##picture-wait", ref wait, .2f, 5, "0.0 s"))
             config.PictureWait = wait;
         SaveAfterEdit();
+    }
 
-        ImGui.Spacing();
-        Ui.SectionHeader("Partner in GPose");
+    private void DrawPartner()
+    {
         var source = (int)config.Partner;
         if (Ui.LabeledCombo("Copied from", "##partner", ref source, ["You", "Your target"], "Whose body and mods the added partner has. Only adult player characters."))
         {
@@ -96,9 +118,6 @@ internal sealed class SettingsWindow : ToolWindow
                     SetDesign(each.Id);
             ImGui.EndCombo();
         }
-
-        ImGui.Spacing();
-        presets.Draw();
     }
 
     private void SetDesign(Guid design)

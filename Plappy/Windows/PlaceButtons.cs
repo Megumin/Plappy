@@ -26,12 +26,13 @@ internal static class PlaceButtons
     public static PlaceAction Draw(PlaceState state)
     {
         var action = PlaceAction.None;
-        if (Ui.PrimaryButton(state.Group ? "Save places" : "Save with this animation", FontAwesomeIcon.Save, state.CanSave, -1))
+        var save = state.Group ? "Save places" : "Save with this animation";
+        if (Chip.Draw(save, save, true, state.CanSave, icon: FontAwesomeIcon.Save))
             action = PlaceAction.Save;
         Ui.Tooltip(SaveTip(state));
         if (!state.Group)
         {
-            if (Ui.IconTextButton(FontAwesomeIcon.Undo, "Move back"))
+            if (Chip.Draw("Move back", "Move back", false, icon: FontAwesomeIcon.Undo))
                 action = PlaceAction.MoveBack;
             Ui.Tooltip("To where you were before you moved yourself. A saved position is kept.");
             if (state.HasSaved)
@@ -39,7 +40,7 @@ internal static class PlaceButtons
         }
         if (!state.HasSaved)
             return action;
-        if (Ui.IconTextButton(FontAwesomeIcon.Trash, "Forget saved"))
+        if (Chip.Draw("Forget saved", "Forget saved", false, icon: FontAwesomeIcon.Trash))
             action = PlaceAction.Forget;
         if (!state.Group)
             Ui.Tooltip("The next time, you are not moved.");

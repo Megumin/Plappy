@@ -17,6 +17,8 @@ internal sealed class Pictures : IDisposable
     private readonly string folder;
     private readonly ITextureProvider textures;
     private readonly TileCache<IDalamudTextureWrap> tiles;
+    // By name, so a tile doesn't put its path together every frame.
+    private readonly Dictionary<string, string> paths = [];
     private bool disposed;
 
     public Pictures(string folder, ITextureProvider textures)
@@ -27,7 +29,14 @@ internal sealed class Pictures : IDisposable
     }
 
     /// <summary>The picture of that name, or null while it loads or when it is gone.</summary>
-    public IDalamudTextureWrap? Get(string name) => disposed ? null : tiles.Get(PathOf(name), false, ImGui.GetFrameCount());
+    public IDalamudTextureWrap? Get(string name)
+    {
+        if (disposed)
+            return null;
+        if (!paths.TryGetValue(name, out var path))
+            paths[name] = path = PathOf(name);
+        return tiles.Get(path, false, ImGui.GetFrameCount());
+    }
 
     public string PathOf(string name) => Path.Combine(folder, Path.GetFileName(name));
 
@@ -61,6 +70,7 @@ internal sealed class Pictures : IDisposable
     /// <summary>Deletes a picture Plappy made or copied in.</summary>
     public void Delete(string name)
     {
+        paths.Remove(name);
         tiles.Forget(PathOf(name));
         try { File.Delete(PathOf(name)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

@@ -1,6 +1,8 @@
 using System.Numerics;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
 using LinkUi;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -18,13 +20,13 @@ internal sealed class ChangelogWindow : ToolWindow
         var palette = Theme.Current.Palette;
         foreach (var release in Changelog.Releases)
         {
-            Ui.SectionHeader($"Version {release.Version}");
-            foreach (var entry in release.Entries)
-            {
-                ImGui.TextColored(entry.Highlight ? palette.Accent : palette.Text, "•");
-                ImGui.SameLine(0, 6 * Theme.Current.Metrics.Scale);
-                ImGui.TextWrapped(entry.Text);
-            }
+            using (Card.Open($"Version {release.Version}", FontAwesomeIcon.Heart))
+                foreach (var entry in release.Entries)
+                {
+                    ImGui.TextColored(entry.Highlight ? palette.Accent : palette.Text, "•");
+                    ImGui.SameLine(0, 6 * Theme.Current.Metrics.Scale);
+                    ImGui.TextWrapped(entry.Text);
+                }
             ImGui.Spacing();
         }
     }

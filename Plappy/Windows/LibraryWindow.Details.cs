@@ -48,20 +48,22 @@ internal sealed partial class LibraryWindow
 
     private void DrawDetails(PairAnimation animation)
     {
-        ImGui.Indent(4 * Theme.Current.Metrics.Scale);
         if (edited != null)
             DrawEditor(animation);
         else
             DrawPlayer(animation);
-        ImGui.Unindent(4 * Theme.Current.Metrics.Scale);
     }
 
     private void DrawPlayer(PairAnimation animation)
     {
-        var side = Math.Min(ImGui.GetContentRegionAvail().X, 260 * Theme.Current.Metrics.Scale);
-        DrawPreview(animation, ImGui.GetCursorScreenPos(), side, true);
+        var wide = ImGui.GetContentRegionAvail().X;
+        var side = MathF.Floor(Math.Min(wide, 260 * Theme.Current.Metrics.Scale));
+        var at = ImGui.GetCursorScreenPos() + new Vector2(MathF.Floor((wide - side) / 2), 0);
+        DrawPreview(animation, at, side, true, ImDrawFlags.RoundCornersAll);
+        Paint.GradientFrame(ImGui.GetWindowDrawList(), at, at + new Vector2(side), Paint.Fade(Paint.Pink, .55f), Paint.Fade(Paint.Violet, .55f), Tile.Rounding, 1.4f * Theme.Current.Metrics.Scale);
         ImGui.Dummy(new Vector2(side));
-        ImGui.TextWrapped(animation.Name);
+        using (Fonts.Title())
+            ImGui.TextWrapped(animation.Name);
         if (animation.Author.Length > 0)
             Ui.Muted($"by {animation.Author}");
         ImGui.Spacing();
@@ -76,30 +78,33 @@ internal sealed partial class LibraryWindow
         if (partners.Length == 2 && partners[1 - myRole] == null && slappy.Peers.Where(CanPlay).Take(2).ToList() is [var only])
             partners[1 - myRole] = only.Uid;
         CheckPicks(animation);
-        Ui.SectionHeader("Roles");
-        var widest = 0f;
-        for (var i = 0; i < animation.Roles.Count; i++)
-            widest = Math.Max(widest, ImGui.CalcTextSize(RoleName(animation.Roles[i], i)).X);
-        var room = RoleSliders.NameRoom(widest);
-        for (var row = 0; row < seats.Count; row++)
-            DrawRow(animation, row, room);
-        wires.Recheck(animation);
-        // Null for a moment, the first time an animation is looked at.
-        var plan = Plan(animation);
-        DrawFacing(animation);
-        DrawDps(animation, plan);
-        DrawSaved(animation);
-        if (inGPose())
-            DrawPlaces(animation);
+        DpsPlan? plan;
+        using (Card.Open("Roles", FontAwesomeIcon.Heart))
+        {
+            var widest = 0f;
+            for (var i = 0; i < animation.Roles.Count; i++)
+                widest = Math.Max(widest, ImGui.CalcTextSize(RoleName(animation.Roles[i], i)).X);
+            var room = RoleSliders.NameRoom(widest);
+            for (var row = 0; row < seats.Count; row++)
+                DrawRow(animation, row, room);
+            wires.Recheck(animation);
+            // Null for a moment, the first time an animation is looked at.
+            plan = Plan(animation);
+            DrawFacing(animation);
+            DrawDps(animation, plan);
+            DrawSaved(animation);
+            if (inGPose())
+                DrawPlaces(animation);
+        }
         ImGui.Spacing();
         DrawPlayButtons(animation, plan);
 
         ImGui.Spacing();
-        Ui.SectionHeader("More");
-        if (Ui.IconTextButton(FontAwesomeIcon.Pen, "Edit roles"))
+        using var _ = Card.Open("More", FontAwesomeIcon.EllipsisH);
+        if (Chip.Draw("Edit roles", "Edit roles", false, icon: FontAwesomeIcon.Pen))
             (edited, rolesFrom) = (animation.Clone(), [.. Enumerable.Range(0, animation.Roles.Count)]);
         ImGui.SameLine();
-        if (Ui.IconTextButton(FontAwesomeIcon.Image, "Picture"))
+        if (Chip.Draw("Picture", "Picture", false, icon: FontAwesomeIcon.Image))
             ImGui.OpenPopup("##picture-menu");
         if (ImGui.BeginPopup("##picture-menu"))
         {
@@ -228,7 +233,7 @@ internal sealed partial class LibraryWindow
         {
             if (turn == 0)
                 continue;
-            ImGui.TextWrapped($"Facing: {RoleName(animation.Roles[role], role)} is turned around, automatic");
+            Notice.Draw(Paint.Violet, FontAwesomeIcon.Undo, $"Facing: {RoleName(animation.Roles[role], role)} is turned around, automatic");
             Ui.Tooltip("As the mod has it, they would face away from each other. Change it with Edit roles.");
         }
     }
@@ -244,12 +249,12 @@ internal sealed partial class LibraryWindow
         ImGui.Spacing();
         foreach (var link in links)
         {
-            ImGui.TextWrapped($"DPS: {RoleName(animation.Roles[link.Giver], link.Giver)} gives, {RoleName(animation.Roles[link.Receiver], link.Receiver)} receives ({DpsLink.Spots[link.Spot].ToLowerInvariant()}){(plan.Guessed ? ", automatic" : string.Empty)}");
+            Notice.Draw(Paint.Pink, FontAwesomeIcon.Heart, $"DPS: {RoleName(animation.Roles[link.Giver], link.Giver)} gives, {RoleName(animation.Roles[link.Receiver], link.Receiver)} receives ({DpsLink.Spots[link.Spot].ToLowerInvariant()}){(plan.Guessed ? ", automatic" : string.Empty)}");
             Ui.Tooltip("Starts and ends with the animation. Slappy & Grabby asks your partner by its own DPS permission. Change it with Edit roles." +
                 (plan.Guessed ? "\n\nPlappy saw this in the animation. The settings turn this off." : string.Empty));
         }
         if (inGPose() ? !slappy.DpsOn : !slappy.DpsLive)
-            Ui.HintWrapped("It plays without: DPS is off in Slappy & Grabby, or its version is too old.");
+            Notice.Draw(Severity.Info, "It plays without: DPS is off in Slappy & Grabby, or its version is too old.");
     }
 
     /// <summary>That your role has a saved position, so nobody wonders why they are moved.</summary>
@@ -297,11 +302,11 @@ internal sealed partial class LibraryWindow
                 Ui.Tooltip(!slappy.Ready ? $"Playing with others needs Slappy & Grabby {SlappyLink.Needs} or newer."
                     : animation.Roles.Count < 2 ? "Only one side was found. Add the partner's with Edit roles."
                     : "Pick a partner for every role: someone connected in Slappy & Grabby who is near you and has Plappy.");
-            if (Ui.IconTextButton(FontAwesomeIcon.User, "Play only on me", width: ImGui.GetContentRegionAvail().X, enabled: complete && !busy))
+            if (Chip.Draw("Play only on me", "Play only on me", false, complete && !busy, new Vector2(ImGui.GetContentRegionAvail().X, 0), icon: FontAwesomeIcon.User))
                 Began(director.PlaySolo(animation, myRole));
         }
         if (!complete)
-            Ui.HintWrapped("A role has no animation yet. Set it with Edit roles.");
+            Notice.Draw(Severity.Warning, "A role has no animation yet. Set it with Edit roles.");
     }
 
     // ---- Editor ----
@@ -309,33 +314,36 @@ internal sealed partial class LibraryWindow
     private void DrawEditor(PairAnimation animation)
     {
         var edit = edited!;
-        Ui.SectionHeader("Edit");
-        var name = edit.Name;
-        ImGui.SetNextItemWidth(-1);
-        if (ImGui.InputText("##name", ref name, 100))
-            edit.Name = name;
-        for (var i = 0; i < edit.Roles.Count; i++)
+        using (Card.Open("Edit", FontAwesomeIcon.Pen))
         {
-            ImGui.PushID(i);
-            if (!DrawRoleEditor(edit, i))
+            var name = edit.Name;
+            ImGui.SetNextItemWidth(-1);
+            if (ImGui.InputText("##name", ref name, 100))
+                edit.Name = name;
+            for (var i = 0; i < edit.Roles.Count; i++)
             {
-                rolesFrom.RemoveAt(i);
-                edit.RemoveRole(i--);
+                ImGui.PushID(i);
+                if (!DrawRoleEditor(edit, i))
+                {
+                    rolesFrom.RemoveAt(i);
+                    edit.RemoveRole(i--);
+                    ImGui.PopID();
+                    continue;
+                }
                 ImGui.PopID();
-                continue;
             }
-            ImGui.PopID();
-        }
-        if (edit.Roles.Count < RoleGuess.MaxRoles && Ui.IconTextButton(FontAwesomeIcon.UserPlus, "Add a role"))
-        {
-            edit.Roles.Add(new AnimRole { Name = $"Role {edit.Roles.Count + 1}", Mod = edit.Roles.LastOrDefault()?.Mod ?? string.Empty });
-            rolesFrom.Add(-1);
+            if (edit.Roles.Count < RoleGuess.MaxRoles && Chip.Draw("Add a role", "Add a role", false, icon: FontAwesomeIcon.UserPlus))
+            {
+                edit.Roles.Add(new AnimRole { Name = $"Role {edit.Roles.Count + 1}", Mod = edit.Roles.LastOrDefault()?.Mod ?? string.Empty });
+                rolesFrom.Add(-1);
+            }
         }
         ImGui.Spacing();
         if (edit.Roles.Count > 1)
-            DrawDpsEditor(animation, edit);
+            using (Card.Open("DPS", FontAwesomeIcon.Heart))
+                DrawDpsEditor(animation, edit);
         ImGui.Spacing();
-        if (Ui.PrimaryButton("Save##edit", FontAwesomeIcon.Check, edit.Name.Trim().Length > 0 && edit.Roles.Count > 0))
+        if (Chip.Draw("Save##edit", "Save", true, edit.Name.Trim().Length > 0 && edit.Roles.Count > 0, icon: FontAwesomeIcon.Check))
         {
             Save(() =>
             {
@@ -347,7 +355,7 @@ internal sealed partial class LibraryWindow
             return;
         }
         ImGui.SameLine();
-        if (ImGui.Button("Cancel"))
+        if (Chip.Draw("Cancel", "Cancel", false))
         {
             if (draft != null)
                 Pick(null);
@@ -358,7 +366,8 @@ internal sealed partial class LibraryWindow
             return;
         ImGui.SameLine();
         var found = library.WasFound(animation.Id);
-        if (!Ui.DangerButton(found ? "Reset" : "Delete"))
+        var undo = found ? "Reset" : "Delete";
+        if (!Chip.Draw(undo, undo, true, from: Paint.Rose, to: Paint.DeepRose))
             return;
         if (!found && library.Note(animation.Id)?.Picture is { } picture)
             pictures.Delete(picture);
@@ -376,7 +385,6 @@ internal sealed partial class LibraryWindow
     /// <summary>Whether Plappy picks the DPS that goes with it, or who gives and who receives.</summary>
     private void DrawDpsEditor(PairAnimation animation, PairAnimation edit)
     {
-        Ui.SectionHeader("DPS");
         var how = edit.DpsByHand ? 1 : 0;
         if (Ui.LabeledCombo("Picked", "##dps-how", ref how, ["Automatically", "By hand"], "Automatically, Plappy sees in the animation who gives, who receives and where. By hand with none added, no DPS starts."))
         {
@@ -388,7 +396,7 @@ internal sealed partial class LibraryWindow
         if (!edit.DpsByHand)
         {
             if (!config.AutoDps)
-                Ui.HintWrapped("Picking it automatically is off in the settings, so none starts.");
+                Notice.Draw(Severity.Info, "Picking it automatically is off in the settings, so none starts.");
             return;
         }
         var names = edit.Roles.Select(RoleName).ToArray();
@@ -404,13 +412,13 @@ internal sealed partial class LibraryWindow
                 giver = received;
             Ui.LabeledCombo("Spot", "##spot", ref spot, DpsLink.Spots);
             edit.Dps[i] = new DpsLink(giver, receiver, spot);
-            var removed = Ui.IconTextButton(FontAwesomeIcon.Trash, "Remove");
+            var removed = Chip.Draw("Remove", "Remove", false, icon: FontAwesomeIcon.Trash);
             ImGui.PopID();
             ImGui.Spacing();
             if (removed)
                 edit.Dps.RemoveAt(i--);
         }
-        if (edit.Dps.Count < DpsLink.Most && Ui.IconTextButton(FontAwesomeIcon.Plus, "Add a DPS"))
+        if (edit.Dps.Count < DpsLink.Most && Chip.Draw("Add a DPS", "Add a DPS", false, icon: FontAwesomeIcon.Plus))
             edit.Dps.Add(new DpsLink(0, 1, 0));
         Ui.Tooltip("Slappy & Grabby's DPS starts and ends with this animation. It asks your partner by its own DPS permission.");
     }
@@ -419,7 +427,7 @@ internal sealed partial class LibraryWindow
     private bool DrawRoleEditor(PairAnimation edit, int index)
     {
         var role = edit.Roles[index];
-        ImGui.Separator();
+        Heading.Rule();
         var name = role.Name;
         ImGui.SetNextItemWidth(ImGui.GetContentRegionAvail().X - ImGui.GetFrameHeightWithSpacing());
         if (ImGui.InputTextWithHint("##role", "Role name", ref name, 40))
@@ -516,6 +524,6 @@ internal sealed partial class LibraryWindow
                 "Automatic, Plappy turns this role around when the bodies only meet that way. The other two keep it as the mod has it, or turned, and let you set the turn below."))
             (role.Turn, role.FacingByHand) = (how != 2 ? 0 : role.Turn == 0 ? 180 : role.Turn, how != 0);
         if (how == 0 && firstTurned)
-            Ui.HintWrapped("The first role is turned by hand, so this one stays as authored.");
+            Notice.Draw(Severity.Info, "The first role is turned by hand, so this one stays as authored.");
     }
 }

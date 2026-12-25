@@ -3,6 +3,7 @@ using Dalamud.Interface;
 using LinkUi;
 using Plappy.Game;
 using Plappy.Library;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -181,8 +182,11 @@ internal sealed partial class LibraryWindow
             if (Ui.GhostIconButton("forget-places", FontAwesomeIcon.Trash, "Forget them"))
                 director.ForgetLineUp(animation.Id);
         }
-        if (playing && Ui.IconTextButton(FontAwesomeIcon.Save, "Save places", "Keeps where everyone stands now with this animation in GPose. Move them first, with the Move button or a posing plugin."))
+        if (!playing)
+            return;
+        if (Chip.Draw("Save places", "Save places", false, icon: FontAwesomeIcon.Save))
             director.SaveLineUp();
+        Ui.Tooltip("Keeps where everyone stands now with this animation in GPose. Move them first, with the Move button or a posing plugin.");
     }
 
     /// <summary>The partners Plappy added. Removing one that plays ends the animation.</summary>
@@ -191,7 +195,7 @@ internal sealed partial class LibraryWindow
         if (cast.Actors.Count == 0)
             return;
         ImGui.Spacing();
-        Ui.SectionHeader("Partners in GPose");
+        using var _ = Card.Open("Partners in GPose", FontAwesomeIcon.UserFriends);
         foreach (var actor in cast.Actors.ToList())
         {
             ImGui.PushID(actor.Id);
@@ -201,19 +205,18 @@ internal sealed partial class LibraryWindow
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted(actor.Label);
             if (actor.Stage == CastStage.Failed)
-                using (Style.Override().Colour(ImGuiCol.Text, Theme.Current.Palette.Warning))
-                    ImGui.TextWrapped(State(actor)!);
+                Notice.Draw(Severity.Warning, State(actor)!);
             else if (State(actor) is { } state)
             {
                 ImGui.SameLine();
                 Ui.Muted(state);
             }
             if (actor.Note is { } missing)
-                Ui.HintWrapped(missing);
+                Notice.Draw(Severity.Info, missing);
             if (removed)
                 cast.Remove(actor);
         }
-        if (cast.Actors.Count > 1 && Ui.IconTextButton(FontAwesomeIcon.Trash, "Remove all"))
+        if (cast.Actors.Count > 1 && Chip.Draw("Remove all", "Remove all", false, icon: FontAwesomeIcon.Trash))
             cast.Clear();
     }
 }

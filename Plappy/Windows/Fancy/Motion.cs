@@ -34,6 +34,22 @@ internal static class Motion
         return state.Value;
     }
 
+    /// <summary>To 1 while it is on and back to 0, for items there are hundreds of: only those not at 0 are kept.</summary>
+    public static float Lit(uint id, bool on, float halfLife)
+    {
+        if (!on && !States.ContainsKey(id))
+            return 0;
+        ref var state = ref Of(id, 0, out var step);
+        var target = on ? 1 : 0;
+        state.Value = target + (state.Value - target) * MathF.Pow(.5f, step / halfLife);
+        if (MathF.Abs(state.Value - target) < .004f)
+            state.Value = target;
+        var value = state.Value;
+        if (!on && value == 0)
+            States.Remove(id);
+        return value;
+    }
+
     /// <summary>Goes to the target, a little past it, and back. For values of about 0 to 10.</summary>
     public static float Spring(uint id, float target)
     {

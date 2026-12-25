@@ -7,6 +7,7 @@ using Dalamud.Utility;
 using LinkUi;
 using Plappy.Game;
 using Plappy.Library;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -44,12 +45,18 @@ internal sealed partial class LibraryWindow : ToolWindow
     private string search = string.Empty;
     // Where the user was when they began to search, unless they picked another view since.
     private (LibraryView View, string? Category)? beforeSearch;
-    // How many animations a search looks through.
+    // How many animations a search looks through, and what the field says of it.
     private int searched;
+    private string searchHint = string.Empty;
     private int people;
     private List<PairAnimation> shown = [];
+    // The emotes of each one shown, put together when its tile is first drawn.
+    private string?[] shownKeys = [];
     private (int, LibraryView, string?, string, int) shownFor = (-1, default, null, string.Empty, 0);
+    // What the list of categories goes by: whether any animation is hidden, and the categories with their ids for ImGui.
     private (int Revision, bool Any) hidden = (-1, false);
+    private List<(Category Of, string Id, string Menu)> folders = [];
+    private readonly Dictionary<string, string> names = [];
     private string? picked;
     private string newCategory = string.Empty;
     private string? renaming;
@@ -97,11 +104,13 @@ internal sealed partial class LibraryWindow : ToolWindow
     protected override void DrawContent()
     {
         dialogs.Draw();
+        // ImGui's own fields and lists as round as the rest.
+        using var _ = Style.Override().Var(ImGuiStyleVar.FrameRounding, 6 * Theme.Current.Metrics.Scale);
         if (library.Problem is { } broken)
-            Ui.Banner("library-problem", Severity.Warning, broken);
+            Notice.Draw(Severity.Warning, broken);
         if (!penumbra.Ready)
         {
-            Ui.EmptyState(FontAwesomeIcon.Plug, "Penumbra isn't running", "Plappy finds and plays the animations of your Penumbra mods.");
+            Empty.Draw("Penumbra isn't running", "Plappy finds and plays the animations of your Penumbra mods.");
             return;
         }
         DrawPlaying();
@@ -131,7 +140,7 @@ internal sealed partial class LibraryWindow : ToolWindow
     {
         var scale = Theme.Current.Metrics.Scale;
         var sidebar = config.Sidebar * scale;
-        if (ImGui.BeginChild("##plappy-sidebar", new Vector2(sidebar, height)))
+        if (Pane("##plappy-sidebar", new Vector2(sidebar, height), new Vector2(5, 8) * scale))
             DrawSidebar();
         ImGui.EndChild();
         ImGui.SameLine(0, 0);
@@ -147,7 +156,7 @@ internal sealed partial class LibraryWindow : ToolWindow
         var animation = draft ?? (picked == null ? null : library.Find(picked));
         var wide = config.Details * scale;
         var panel = animation == null ? 0 : wide + Theme.Current.Metrics.SplitterHit;
-        if (ImGui.BeginChild("##plappy-middle", new Vector2(Math.Max(120 * scale, ImGui.GetContentRegionAvail().X - panel), height)))
+        if (Pane("##plappy-middle", new Vector2(Math.Max(120 * scale, ImGui.GetContentRegionAvail().X - panel), height), new Vector2(4) * scale))
             DrawMiddle();
         ImGui.EndChild();
         if (animation == null)
@@ -158,9 +167,16 @@ internal sealed partial class LibraryWindow : ToolWindow
         if (resized)
             saveConfig();
         ImGui.SameLine(0, 0);
-        if (ImGui.BeginChild("##plappy-details", new Vector2(0, height)))
+        if (Pane("##plappy-details", new Vector2(0, height), new Vector2(4) * scale))
             DrawDetails(animation);
         ImGui.EndChild();
+    }
+
+    /// <summary>A part of the window with some room inside, so the glow of what is at its edge isn't cut off. The caller ends the child.</summary>
+    private static bool Pane(string id, Vector2 size, Vector2 room)
+    {
+        using var _ = Style.Override().Var(ImGuiStyleVar.WindowPadding, room);
+        return ImGui.BeginChild(id, size, false, ImGuiWindowFlags.AlwaysUseWindowPadding);
     }
 
     /// <summary>The picture job at work, or how the last animation ended.</summary>
@@ -173,30 +189,36 @@ internal sealed partial class LibraryWindow : ToolWindow
             ImGui.AlignTextToFramePadding();
             ImGui.TextUnformatted($"Taking pictures: {job.Done} of {job.Total}");
             ImGui.SameLine();
-            if (ImGui.Button("Stop##job"))
+            if (Chip.Draw("Stop##job", "Stop", true, from: Paint.Rose, to: Paint.DeepRose))
                 job.Stop();
-            ImGui.Separator();
+            Heading.Rule();
             return;
         }
         if (director is { Active: false, Status.Length: > 0, StatusIsProblem: true })
-            Ui.Banner("play-problem", Severity.Warning, director.Status);
+            Notice.Draw(Severity.Warning, director.Status);
     }
 
     private void DrawSidebar()
     {
-        Entry("All animations", FontAwesomeIcon.List, LibraryView.All);
-        Entry("Partner animations", FontAwesomeIcon.UserFriends, LibraryView.Pairs);
-        Entry("Favorites", FontAwesomeIcon.Star, LibraryView.Favourites);
-        Entry("No category", FontAwesomeIcon.Inbox, LibraryView.Uncategorized);
-        Entry("Other animations", FontAwesomeIcon.User, LibraryView.Others);
+        var (corner, palette) = (ImGui.GetWindowPos(), Theme.Current.Palette);
+        Paint.GradientRect(ImGui.GetWindowDrawList(), corner, corner + ImGui.GetWindowSize(), Paint.Mix(palette.Panel, Paint.Violet, .14f), Paint.Mix(palette.Panel, Paint.Pink, .03f),
+            Tile.Rounding, down: true);
+        Entry("##All animations", FontAwesomeIcon.List, LibraryView.All);
+        Entry("##Partner animations", FontAwesomeIcon.UserFriends, LibraryView.Pairs);
+        Entry("##Favorites", FontAwesomeIcon.Star, LibraryView.Favourites);
+        Entry("##No category", FontAwesomeIcon.Inbox, LibraryView.Uncategorized);
+        Entry("##Other animations", FontAwesomeIcon.User, LibraryView.Others);
         Ui.Tooltip("Idles and emotes that don't look like partner animations. Pair two of them yourself with New.");
         if (hidden.Revision != library.Revision)
+        {
             hidden = (library.Revision, library.View(LibraryView.Hidden, null, string.Empty).Count > 0);
+            folders = [.. library.Categories.Select(each => (each, $"##{each.Name}##{each.Id}", $"##category-{each.Id}"))];
+        }
         if (view == LibraryView.Hidden || hidden.Any)
-            Entry("Hidden", FontAwesomeIcon.EyeSlash, LibraryView.Hidden);
+            Entry("##Hidden", FontAwesomeIcon.EyeSlash, LibraryView.Hidden);
         ImGui.Spacing();
-        Ui.SectionHeader("Categories");
-        foreach (var each in library.Categories.ToList())
+        Heading.Draw("Categories");
+        foreach (var (each, id, menu) in folders)
         {
             if (renaming == each.Id)
             {
@@ -210,27 +232,16 @@ internal sealed partial class LibraryWindow : ToolWindow
                 }
                 continue;
             }
-            Entry($"{each.Name}##{each.Id}", FontAwesomeIcon.Folder, LibraryView.Category, each.Id);
-            if (!ImGui.BeginPopupContextItem($"##category-{each.Id}"))
+            if (ListPill.Draw(id, each.Name, FontAwesomeIcon.Folder, view == LibraryView.Category && category == each.Id))
+                Go(LibraryView.Category, each.Id);
+            if (!ImGui.BeginPopupContextItem(menu))
                 continue;
-            if (ImGui.MenuItem("Rename"))
-                (renaming, renameTo) = (each.Id, each.Name);
-            if (ImGui.MenuItem("Move up"))
-                Save(() => library.MoveCategory(each.Id, -1));
-            if (ImGui.MenuItem("Move down"))
-                Save(() => library.MoveCategory(each.Id, 1));
-            if (ImGui.MenuItem("Delete"))
-            {
-                Save(() => library.RemoveCategory(each.Id));
-                if (category == each.Id)
-                    (view, category) = (LibraryView.Pairs, null);
-                if (beforeSearch?.Category == each.Id)
-                    beforeSearch = null;
-            }
-            Ui.Tooltip("Its animations stay in the library.");
+            DrawCategoryMenu(each);
             ImGui.EndPopup();
         }
+        ImGui.Spacing();
         ImGui.SetNextItemWidth(-1);
+        using var _ = Style.Override().Var(ImGuiStyleVar.FrameRounding, ImGui.GetFrameHeight() / 2).Var(ImGuiStyleVar.FramePadding, ImGui.GetStyle().FramePadding with { X = 12 * Theme.Current.Metrics.Scale });
         if (ImGui.InputTextWithHint("##new-category", "New category", ref newCategory, 60, ImGuiInputTextFlags.EnterReturnsTrue) && newCategory.Trim().Length > 0)
         {
             Save(() => library.AddCategory(newCategory));
@@ -238,21 +249,35 @@ internal sealed partial class LibraryWindow : ToolWindow
         }
     }
 
-    private void Entry(string label, FontAwesomeIcon icon, LibraryView to, string? of = null)
+    private void DrawCategoryMenu(Category each)
     {
-        var on = view == to && category == of;
-        var start = ImGui.GetCursorScreenPos();
-        var height = ImGui.GetFrameHeight();
-        if (ImGui.Selectable($"##{label}", on, ImGuiSelectableFlags.None, new Vector2(0, height)))
-            (view, category, beforeSearch) = (to, of, null);
-        var draw = ImGui.GetWindowDrawList();
-        var palette = Theme.Current.Palette;
-        var pad = 6 * Theme.Current.Metrics.Scale;
-        using (Fonts.Icons())
-            draw.AddText(start + new Vector2(pad, (height - ImGui.GetTextLineHeight()) / 2), ImGui.GetColorU32(on ? palette.SelectionText : palette.Muted), icon.ToIconString());
-        draw.AddText(start + new Vector2(pad * 2 + ImGui.GetFontSize() * 1.3f, (height - ImGui.GetTextLineHeight()) / 2), ImGui.GetColorU32(on ? palette.SelectionText : palette.Text),
-            label.Split("##")[0]);
+        if (ImGui.MenuItem("Rename"))
+            (renaming, renameTo) = (each.Id, each.Name);
+        if (ImGui.MenuItem("Move up"))
+            Save(() => library.MoveCategory(each.Id, -1));
+        if (ImGui.MenuItem("Move down"))
+            Save(() => library.MoveCategory(each.Id, 1));
+        if (ImGui.MenuItem("Delete"))
+        {
+            Save(() => library.RemoveCategory(each.Id));
+            if (category == each.Id)
+                (view, category) = (LibraryView.Pairs, null);
+            if (beforeSearch?.Category == each.Id)
+                beforeSearch = null;
+        }
+        Ui.Tooltip("Its animations stay in the library.");
     }
+
+    /// <summary>One of the lists that are always there; its name is what follows the ## of its id.</summary>
+    private void Entry(string id, FontAwesomeIcon icon, LibraryView to)
+    {
+        if (!names.TryGetValue(id, out var name))
+            names[id] = name = id[2..];
+        if (ListPill.Draw(id, name, icon, view == to))
+            Go(to, null);
+    }
+
+    private void Go(LibraryView to, string? of) => (view, category, beforeSearch) = (to, of, null);
 
     private void DrawMiddle()
     {
@@ -260,41 +285,40 @@ internal sealed partial class LibraryWindow : ToolWindow
         if (shownFor != (library.Revision, view, category, search, people))
         {
             shown = library.View(view, category, search, people);
+            shownKeys = new string?[shown.Count];
             searched = library.View(view == LibraryView.Hidden ? view : LibraryView.All, null, string.Empty).Count;
+            searchHint = $"Search {searched} animations";
             shownFor = (library.Revision, view, category, search, people);
         }
         for (var count = 2; count <= 4; count++)
         {
-            var on = people == count;
-            if (Ui.ToggleButton(count == 4 ? "4+##people" : $"{count}##people", ref on))
-                people = on ? count : 0;
-            Ui.Tooltip(count == 4 ? "Only animations for four or more" : $"Only animations for {count} people");
-            ImGui.SameLine(0, 2 * scale);
+            var (id, label, tip) = People[count - 2];
+            if (Chip.Draw(id, label, people == count))
+                people = people == count ? 0 : count;
+            Ui.Tooltip(tip);
+            ImGui.SameLine(0, 4 * scale);
         }
-        ImGui.SameLine();
-        if (Ui.IconButton("new", FontAwesomeIcon.Plus, "New: put together an animation from any two mods"))
+        ImGui.SameLine(0, 8 * scale);
+        if (Tool("new", FontAwesomeIcon.Plus, "New: put together an animation from any two mods"))
             StartNew();
-        ImGui.SameLine();
-        if (Ui.IconButton("pictures", FontAwesomeIcon.Camera, inGPose()
+        if (Tool("pictures", FontAwesomeIcon.Camera, inGPose()
                 ? "Take a picture of every animation shown that has none"
                 : "Take preview pictures: enter GPose first and point the camera at your character", inGPose() && !job.Running && !director.Active))
             note = job.Start(shown.Where(each => each.Roles.Count > 1 && library.Note(each.Id)?.Picture == null).Select(each => each.Id)) ?? string.Empty;
-        ImGui.SameLine();
-        if (Ui.IconButton("move", FontAwesomeIcon.ArrowsAlt, "Move your character"))
+        if (Tool("move", FontAwesomeIcon.ArrowsAlt, "Move your character"))
             position.Toggle();
-        ImGui.SameLine();
-        if (Ui.IconButton("refresh", FontAwesomeIcon.Sync, "Look through your mods again"))
+        if (Tool("refresh", FontAwesomeIcon.Sync, "Look through your mods again"))
             mods.Changed();
-        ImGui.SameLine();
+        ImGui.SameLine(0, 8 * scale);
         var before = search;
-        Ui.SearchBox("##plappy-search", ref search, $"Search {searched} animations");
+        SearchPill.Draw("##plappy-search", ref search, searchHint);
         SwitchForSearch(before);
         if (note.Length > 0)
-            Ui.HintWrapped(note);
+            Notice.Draw(Severity.Warning, note);
         else if (!job.Running && job.Message.Length > 0)
         {
-            Ui.Hint(job.Message);
-            if (job.Skipped.Count > 0)
+            Notice.Draw(Severity.Info, job.Message);
+            if (job.Skipped.Count > 0 && ImGui.IsItemHovered())
                 Ui.Tooltip(string.Join('\n', job.Skipped.Take(20).Select(skip => $"{skip.Name}: {skip.Why}")));
         }
 
@@ -306,6 +330,22 @@ internal sealed partial class LibraryWindow : ToolWindow
                 DrawGrid();
         }
         ImGui.EndChild();
+    }
+
+    private static readonly (string Id, string Label, string Tip)[] People =
+    [
+        ("2##people", "2", "Only animations for 2 people"),
+        ("3##people", "3", "Only animations for 3 people"),
+        ("4+##people", "4+", "Only animations for four or more"),
+    ];
+
+    /// <summary>One of the round buttons above the tiles, with the next one beside it.</summary>
+    private static bool Tool(string id, FontAwesomeIcon icon, string tip, bool enabled = true)
+    {
+        var clicked = Chip.Draw(id, string.Empty, false, enabled, new Vector2(MathF.Round(1.3f * ImGui.GetFrameHeight()), 0), icon: icon);
+        Ui.Tooltip(tip);
+        ImGui.SameLine(0, 4 * Theme.Current.Metrics.Scale);
+        return clicked;
     }
 
     /// <summary>
@@ -330,20 +370,20 @@ internal sealed partial class LibraryWindow : ToolWindow
     private void DrawEmpty()
     {
         if (mods.Scanning)
-            Ui.EmptyState(FontAwesomeIcon.Search, "Looking through your mods");
+            Empty.Draw("Looking through your mods");
         else if (search.Length > 0 || people > 0)
-            Ui.EmptyState(FontAwesomeIcon.Search, "Nothing matches");
+            Empty.Draw("Nothing matches");
         else
             switch (view)
             {
                 case LibraryView.Favourites:
-                    Ui.EmptyState(FontAwesomeIcon.Star, "No favorites yet", "Click the star on a tile.");
+                    Empty.Draw("No favorites yet", "Click the star on a tile.");
                     break;
                 case LibraryView.Category:
-                    Ui.EmptyState(FontAwesomeIcon.Folder, "Nothing in this category yet", "Right-click a tile to add it here.");
+                    Empty.Draw("Nothing in this category yet", "Right-click a tile to add it here.");
                     break;
                 default:
-                    Ui.EmptyState(FontAwesomeIcon.UserFriends, "No partner animations found", mods.Problem ?? "Install an animation mod in Penumbra, then look again with the button at the top.");
+                    Empty.Draw("No partner animations found", mods.Problem ?? "Install an animation mod in Penumbra, then look again with the button at the top.");
                     break;
             }
     }

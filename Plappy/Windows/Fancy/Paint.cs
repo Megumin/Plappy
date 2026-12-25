@@ -34,6 +34,14 @@ internal static class Paint
         Shade(draw, start, min, down ? min with { Y = max.Y } : max with { Y = min.Y }, from, to);
     }
 
+    /// <summary>The outline of a rounded rectangle, from one colour at the top left to the other at the bottom right.</summary>
+    public static void GradientFrame(ImDrawListPtr draw, Vector2 min, Vector2 max, Vector4 from, Vector4 to, float rounding, float thickness)
+    {
+        var start = draw.VtxBuffer.Size;
+        draw.AddRect(min, max, uint.MaxValue, rounding, ImDrawFlags.None, thickness);
+        Shade(draw, start, min, max, from, to);
+    }
+
     /// <summary>A circle filled from one colour at the top to the other at the bottom.</summary>
     public static void GradientCircle(ImDrawListPtr draw, Vector2 centre, float radius, Vector4 top, Vector4 bottom)
     {

@@ -94,7 +94,11 @@ internal sealed class PreviewWindow : ToolWindow
         if (hold is not { } at)
             curtain.Start();
         else if (curtain.Hold(at))
-            (IsOpen, Panel.IsOpen) = (false, true);
+        {
+            // By the switch, which would take a library closed in another way for one the user closed. It ends what is held.
+            views.Show(true);
+            curtain.Hold(at);
+        }
     }
 
     private void Fill(bool refused)

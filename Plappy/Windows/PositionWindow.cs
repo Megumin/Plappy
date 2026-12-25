@@ -2,6 +2,7 @@ using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using LinkUi;
 using Plappy.Game;
+using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
@@ -59,7 +60,7 @@ internal sealed class PositionWindow : ToolWindow
     {
         if (director.MoveProblem is { } problem)
         {
-            Ui.HintWrapped(problem);
+            Notice.Draw(Severity.Info, problem);
             return;
         }
         if (director.Grouped)
