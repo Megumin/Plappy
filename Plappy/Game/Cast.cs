@@ -559,7 +559,12 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         if (member.Collection is { } collection)
             Guarded("the collection", () => penumbra.Delete(collection));
         if (member.Index >= 0)
+        {
+            // The next partner may get this place and address in the same tick.
+            if (here)
+                player.NoResume(member.Index);
             spawner.Remove(member.Index);
+        }
         Drop(member);
 
         void Guarded(string what, Action action)

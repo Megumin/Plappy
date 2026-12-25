@@ -90,8 +90,12 @@ internal sealed class Participant
     public bool Gone { get; set; }
     public bool Changed { get; set; }
 
-    /// <summary>In GPose, the timeline they played before the animation, to go back to after it; 0 before, and for the plain idle.</summary>
-    public ushort Was { get; set; }
+    /// <summary>
+    /// In GPose, the looping timeline they played before the animation and the skeleton they played it on, to go back to after it; null for
+    /// none. <see cref="Noted"/>: whether that was looked at.
+    /// </summary>
+    public (ushort Timeline, (int Bones, int Floats) Size)? Was { get; set; }
+    public bool Noted { get; set; }
 
     /// <summary>When they were drawn again for the skeleton their mods give (<see cref="Stage.Refresh"/>); 0 when they weren't.</summary>
     public long Fresh { get; set; }
@@ -187,7 +191,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
     /// <summary>Gets everyone's files on, one step a tick; call until <see cref="Ready"/>.</summary>
     public void Prepare(long now)
     {
-        if (Refresh(now))
+        if (Refresh(now) || Unfit())
             return;
         foreach (var person in people)
         {
@@ -195,7 +199,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
                 continue;
             if (person.State == Readiness.NoFile)
             {
-                if (ActorPlayer.Body(player.At(person.Index)) == null || ActorPlayer.Skeleton(player.At(person.Index)) == null)
+                if (!Drawn(person))
                     continue;
                 Remember(person);
                 // Before the files go on: drawn again, the game goes on with what they were doing, and that may be one of these.
@@ -241,39 +245,73 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
 
     /// <summary>
     /// In GPose a body may be from before Penumbra was reloaded, without the skeleton its mods give it. Such a one is drawn again once, before
-    /// anyone has files on that it could load meanwhile. Whether that is still going on.
+    /// anyone has files on that it could load meanwhile. Whether that is still going on: until it is back.
     /// </summary>
     private bool Refresh(long now)
     {
         var waits = false;
         foreach (var person in people)
         {
-            if (person.Index < ActorPlayer.FirstGPose || person.Files == null || person.State != Readiness.NoFile || person.Fresh != 0 && person.Gone)
+            if (person.Index < ActorPlayer.FirstGPose || person.Files == null || person.State != Readiness.NoFile)
                 continue;
-            var drawn = ActorPlayer.Body(player.At(person.Index)) != null && ActorPlayer.Skeleton(player.At(person.Index)) != null;
-            if (person.Fresh != 0)
-                person.Gone = !drawn || now - person.Fresh > RedrawTime;
-            else if (drawn && people.All(other => other.State == Readiness.NoFile) && Problem(person) == ActorPlayer.NoBones)
+            if (person.Fresh == 0)
             {
+                if (!Drawn(person) || people.Any(other => other.State != Readiness.NoFile) || Problem(person) != ActorPlayer.NoBones)
+                    continue;
                 Remember(person);
                 person.Fresh = now;
                 penumbra.Redraw(person.Index);
             }
             else
-                continue;
+            {
+                var drawn = Drawn(person);
+                person.Gone |= !drawn || now - person.Fresh > RedrawTime;
+                if (person.Gone && drawn)
+                    continue;
+                if (now - person.Fresh > DrawLimit)
+                {
+                    (person.State, person.Problem) = (Readiness.Failed, $"{person.Name} never appeared again after the redraw.");
+                    continue;
+                }
+            }
             waits = true;
         }
         return waits;
     }
 
     /// <summary>
+    /// Whether someone can't play their files, which is looked for before anyone has any on: nobody is drawn again for a start that is
+    /// refused for another's sake.
+    /// </summary>
+    private bool Unfit()
+    {
+        if (people.Any(person => person.State != Readiness.NoFile))
+            return false;
+        var found = false;
+        foreach (var person in people)
+            if (person.Index >= 0 && person.Files != null && Drawn(person) && Problem(person) is { } why)
+            {
+                (person.State, person.Problem) = (Readiness.Failed, why);
+                found = true;
+            }
+        return found;
+    }
+
+    private bool Drawn(Participant person) => ActorPlayer.Body(player.At(person.Index)) != null && ActorPlayer.Skeleton(player.At(person.Index)) != null;
+
+    /// <summary>
     /// Notes what a GPose actor plays, before the first redraw: that leaves a copy in the plain idle. What is still due from the animation before
-    /// this one counts.
+    /// this one counts. Only a loop is kept: an emote that plays once would play again.
     /// </summary>
     private void Remember(Participant person)
     {
-        if (person.Was == 0 && person.Index >= ActorPlayer.FirstGPose)
-            person.Was = player.Resuming(person.Index) is not 0 and var due ? due : player.Playing(person.Index);
+        if (person.Noted || person.Index < ActorPlayer.FirstGPose)
+            return;
+        person.Noted = true;
+        if (player.Resuming(person.Index) is { } due)
+            person.Was = due;
+        else if (player.Playing(person.Index) is var id && ActorPlayer.Skeleton(player.At(person.Index)) is { } size && book.KeyOf(id) is { } key && book.Timeline(key) is { Loops: true })
+            person.Was = (id, size);
     }
 
     /// <summary>Whether someone's body plays their clip, or the one leading into it: as itself, or on the ground sit.</summary>
@@ -575,8 +613,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
             }
             if (!replaced && person.Changed && person.Address != 0 && objects.GetObjectAddress(person.Last) == person.Address)
                 penumbra.Redraw(person.Last);
-            if (!replaced && person.Was != 0)
-                player.ResumeLater(person.Last, person.Was);
+            if (!replaced && person.Was is { } was)
+                player.ResumeLater(person.Last, was.Timeline, was.Size);
         }
         people.Clear();
 

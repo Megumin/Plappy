@@ -26,7 +26,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     private readonly Dictionary<(string Path, long Size, long Written), List<ClipFacts>> facts = [];
     private readonly Dictionary<string, (long At, List<ClipFacts> Clips)> recent = [];
     // GPose actors still to be put back on what they played before an animation.
-    private readonly Dictionary<int, (nint Address, ushort Timeline, long Since, bool Gone, long Back)> resuming = [];
+    private readonly Dictionary<int, (nint Address, ushort Timeline, (int Bones, int Floats) Size, long Since, bool Gone, long Back)> resuming = [];
 
     /// <summary>The first object index of the actors in GPose.</summary>
     public const int FirstGPose = 200;
@@ -232,15 +232,20 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// Has a GPose actor play again what it played before an animation, mostly its idle pose, once it is drawn again and stands in the plain
     /// idle: a redraw leaves a copy there, and unlike a player in the world nothing puts it back (<see cref="Resume"/>).
     /// </summary>
-    public void ResumeLater(int index, ushort timeline)
+    /// <param name="size">The skeleton it played that on: a body with less isn't put back on it, which nobody checked its clips for.</param>
+    public void ResumeLater(int index, ushort timeline, (int Bones, int Floats) size)
     {
         var character = At(index);
         if (index >= FirstGPose && character != null && timeline is not (0 or Idle))
-            resuming[index] = ((nint)character, timeline, Environment.TickCount64, false, 0);
+            resuming[index] = ((nint)character, timeline, size, Environment.TickCount64, false, 0);
     }
 
-    /// <summary>What the actor is still to be put back on, which the next animation keeps for after itself; 0 for nothing.</summary>
-    public ushort Resuming(int index) => resuming.Remove(index, out var waits) && (nint)At(index) == waits.Address ? waits.Timeline : (ushort)0;
+    /// <summary>What the actor is still to be put back on, which the next animation keeps for after itself; null for nothing.</summary>
+    public (ushort Timeline, (int Bones, int Floats) Size)? Resuming(int index) =>
+        resuming.Remove(index, out var waits) && (nint)At(index) == waits.Address ? (waits.Timeline, waits.Size) : null;
+
+    /// <summary>Drops what an actor was to be put back on, before someone else gets its place: the game gives the address again with it.</summary>
+    public void NoResume(int index) => resuming.Remove(index);
 
     /// <summary>Every tick: puts back those who are drawn again by now. Someone who plays something else by then is left alone.</summary>
     public void Resume()
@@ -260,7 +265,8 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
             else if (waits.Gone ? now - waits.Back >= ResumeSettle : now - waits.Since >= ResumeAfter)
             {
                 resuming.Remove(index);
-                if (character->Mode == CharacterModes.Normal && character->Timeline.BaseOverride == 0 && Playing(index) is 0 or Idle)
+                if (character->Mode == CharacterModes.Normal && character->Timeline.BaseOverride == 0 && Playing(index) is 0 or Idle &&
+                    Skeleton(character) is { } size && size.Bones >= waits.Size.Bones && size.Floats >= waits.Size.Floats)
                     character->Timeline.TimelineSequencer.PlayTimeline(waits.Timeline);
             }
         }

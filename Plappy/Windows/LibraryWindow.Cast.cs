@@ -11,6 +11,8 @@ internal sealed partial class LibraryWindow
 {
     // One for each role, only in GPose.
     private CastPick[] picks = [];
+    // The new partner the settings named when the picks were last looked at.
+    private CastPick? standing;
     // The recent files that are gone, looked up as the list opens.
     private List<string> goneFiles = [];
 
@@ -27,6 +29,13 @@ internal sealed partial class LibraryWindow
             picks = [];
             return;
         }
+        // "Copied from" in the settings changed: the new partners that went by it follow.
+        var partner = DefaultPartner;
+        if (standing != null && standing != partner)
+            for (var i = 0; i < picks.Length; i++)
+                if (picks[i] == standing)
+                    picks[i] = partner;
+        standing = partner;
         if (picks.Length != animation.Roles.Count)
         {
             var (before, had) = (picks, picks.Any(pick => pick is CastPick.You));
