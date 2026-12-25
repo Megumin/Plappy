@@ -1,0 +1,192 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using LinkUi;
+using Plappy.Game;
+using Plappy.Sync;
+using Plappy.Windows.Fancy;
+
+namespace Plappy.Windows;
+
+/// <summary>Between what plays and the windows that show it: fills their state from the director each frame, and does what the user asks for in them.</summary>
+internal sealed class PlayingControl
+{
+    // Metres a second with the pad or the lever pushed all the way, and what Shift leaves of it.
+    private const float Pace = .5f, Slowly = .25f;
+    // How far someone's place may be ahead of where they are drawn: it is stopped at the end of what Simple Heels reaches, or a frame late.
+    private const float Ahead = .3f;
+
+    private readonly Director director;
+    private readonly SlappyLink slappy;
+    private readonly PictureJob job;
+    private readonly PositionWindow position;
+    private ViewSwitch? views;
+
+    // For whom the names were made, and when they are looked at again.
+    private (string? Title, int People, bool Group) castFor;
+    private long nextCast;
+    // When it is looked at again whether the speed can be set and who sets the pace, which goes through everyone each time.
+    private long nextPace;
+    // Who is moved, and to where: they are drawn there only a frame later. With the animation and how far it was, for another one can take its place.
+    private (int Who, Vector3 At, float Yaw, string? Animation, double Elapsed)? held;
+    // Whether what is held was for the animation before, and has to be let go first.
+    private bool spent;
+
+    public PlayingControl(Director director, SlappyLink slappy, PictureJob job, PositionWindow position)
+    {
+        (this.director, this.slappy, this.job, this.position) = (director, slappy, job, position);
+        Panel = new PlayingWindow("Plappy: now playing###plappy-playing", LibraryWindow.Id, State, Curtain, Act);
+    }
+
+    public PlayingState State { get; } = new() { MinSpeed = Director.MinSpeed, MaxSpeed = Director.MaxSpeed };
+
+    public Curtain Curtain { get; } = new();
+
+    public PlayingWindow Panel { get; }
+
+    /// <summary>Whether an animation plays that isn't one of the picture job's, which plays them all in turn.</summary>
+    public bool Plays => views is { Plays: true };
+
+    /// <summary>Whether a window is open that shows how it goes, also how it ended.</summary>
+    public bool Seen => views is { Seen: true } || Panel.IsOpen && director.Active;
+
+    /// <summary>The window that <see cref="Panel"/> takes turns with.</summary>
+    public void Attach(ToolWindow library) => views = new ViewSwitch(new ViewPair(library, Panel, Curtain));
+
+    public void Toggle() => views?.Toggle();
+
+    /// <summary>After the user started an animation in the library: on to the panel, also when another one played before.</summary>
+    public void Began()
+    {
+        if (Plays && director.Active)
+            views!.Begin();
+    }
+
+    /// <summary>Every frame before the windows are drawn, also while they are closed.</summary>
+    public void Frame()
+    {
+        views?.Frame(director.Active && !job.Running);
+        // A jump back is the same animation from the start; its time can also be put right by a little.
+        if (held is { } it && (it.Animation != director.PlayingId || director.Elapsed < it.Elapsed - 1))
+        {
+            LetGo();
+            spent = true;
+        }
+        if (Plays)
+            Fill();
+    }
+
+    public void Act(in PlayingActions did)
+    {
+        if (!did.Held)
+        {
+            LetGo();
+            spent = false;
+        }
+        // A window can still be there for the rest of a frame after the end.
+        if (!Plays)
+            return;
+        if (did.Stop)
+        {
+            LetGo();
+            director.Stop();
+            return;
+        }
+        did.Switch(views!);
+        if (did.Speed is { } speed)
+            director.SetSpeed(speed);
+        if (did.Who is { } who)
+            position.Who = who;
+        if (did.Handles)
+            position.Toggle();
+        position.Do(did.Place);
+        // Slappy can't be told yet, so they are only kept.
+        State.Slappy = did.Slappy ?? State.Slappy;
+        if (did.Held && !spent)
+            Move(did);
+    }
+
+    private void Fill()
+    {
+        var group = director.Grouped;
+        if (castFor != (director.Title, director.People.Count, group) || Environment.TickCount64 >= nextCast)
+        {
+            castFor = (director.Title, director.People.Count, group);
+            nextCast = Environment.TickCount64 + 1000;
+            State.Movable = group ? director.GroupNames : ["You"];
+            State.Cast = string.Join(", ", group ? State.Movable : director.People.Select(person => person.Name));
+        }
+        if (position.Who >= State.Movable.Count)
+            position.Who = 0;
+        State.Title = director.Title ?? string.Empty;
+        State.Elapsed = director.Started ? director.Elapsed : null;
+        (State.Status, State.StatusIsProblem) = (director.Status, director.StatusIsProblem);
+        State.Who = group ? position.Who : 0;
+        State.MoveProblem = director.MoveProblem;
+        State.Places = position.Places;
+        State.Handles = position.IsOpen;
+        State.Speed = director.Speed;
+        if (Environment.TickCount64 >= nextPace)
+        {
+            nextPace = Environment.TickCount64 + 200;
+            (State.SpeedProblem, State.PacedElsewhere) = (director.SpeedProblem, director.PacedElsewhere);
+        }
+        (State.SlappyLoaded, State.DpsOn) = (slappy.Loaded, slappy.DpsOn);
+        if ((held is { } now ? now.Yaw : Drawn(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
+        {
+            var looks = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
+            State.Facing = MathF.Atan2(Vector3.Dot(looks, right), Vector3.Dot(looks, away));
+        }
+    }
+
+    /// <summary>Has whoever is picked go where the pad, the lever and the dial say, as far as this frame takes them.</summary>
+    private void Move(in PlayingActions did)
+    {
+        if (director.MoveProblem != null || Drawn(State.Who) is not { } drawn || Ground() is not var (right, away))
+        {
+            LetGo();
+            return;
+        }
+        var (at, yaw) = held is { } before && before.Who == State.Who ? (before.At, before.Yaw) : drawn;
+        var still = did.Push == Vector2.Zero && did.Lift == 0 && did.Turn == 0;
+        if (!still)
+        {
+            var step = Pace * (ImGui.GetIO().KeyShift ? Slowly : 1) * Math.Min(ImGui.GetIO().DeltaTime, .1f);
+            var (across, up) = (did.Push * did.Push.Length(), did.Lift * MathF.Abs(did.Lift));
+            at += (right * across.X + away * across.Y + Vector3.UnitY * up) * step;
+            if (Vector3.Distance(at, drawn.At) is > Ahead and var far)
+                at = drawn.At + (at - drawn.At) * Ahead / far;
+            // From above, clockwise is the other way than the game counts.
+            yaw = LineUp.Wrap(yaw - did.Turn);
+        }
+        held = (State.Who, at, yaw, director.PlayingId, director.Elapsed);
+        if (still)
+            return;
+        if (director.Grouped)
+            director.MoveInGroup(State.Who, at, yaw);
+        else
+            director.MoveTo(at, yaw);
+    }
+
+    private void LetGo()
+    {
+        if (held == null)
+            return;
+        held = null;
+        director.MoveDone();
+    }
+
+    private (Vector3 At, float Yaw)? Drawn(int who) => director.Grouped ? director.DrawnInGroup(who) : director.Drawn();
+
+    /// <summary>On the ground, to the right of the camera and away from it.</summary>
+    private static (Vector3 Right, Vector3 Away)? Ground()
+    {
+        if (GameCamera.Read() is not { View: var view })
+            return null;
+        var right = new Vector3(view.M11, 0, view.M31);
+        if (right.LengthSquared() < 1e-6f)
+            return null;
+        right = Vector3.Normalize(right);
+        // Not from the way it looks, which has no direction on the ground when it is right above.
+        return (right, new Vector3(right.Z, 0, -right.X));
+    }
+}

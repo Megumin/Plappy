@@ -38,6 +38,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly LibraryWindow library;
     private readonly SettingsWindow settings;
     private readonly PositionWindow position;
+    private readonly PlayingControl playing;
     private readonly BridgeTools? bridge;
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IClientState client, IObjectTable objects, IDataManager data, IGameInteropProvider interop,
@@ -73,8 +74,11 @@ public sealed class Plugin : IDalamudPlugin
             new PresetEditor(presets, cast, penumbra, glamourer, sizes, () => objects.LocalPlayer?.Name.TextValue));
         position = new PositionWindow(director);
         var changelog = new ChangelogWindow();
-        library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, cast, presets, slappy, penumbra, wires, pictures, job, () => client.IsGPosing, log);
+        playing = new PlayingControl(director, slappy, job, position);
+        library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, cast, presets, slappy, penumbra, wires, pictures, job, playing, () => client.IsGPosing, log);
+        // The library first: it decides which of the two is open.
         windows.AddWindow(library);
+        windows.AddWindow(playing.Panel);
         windows.AddWindow(settings);
         windows.AddWindow(position);
         windows.AddWindow(changelog);
@@ -82,7 +86,7 @@ public sealed class Plugin : IDalamudPlugin
         // GPose is where the pictures are taken; the job hides the game's UI, which would take Plappy's windows with it.
         pi.UiBuilder.DisableGposeUiHide = true;
         pi.UiBuilder.DisableUserUiHide = true;
-        pi.UiBuilder.OpenMainUi += library.Toggle;
+        pi.UiBuilder.OpenMainUi += playing.Toggle;
         pi.UiBuilder.OpenConfigUi += settings.Toggle;
 
         penumbra.LibraryChanged += mods.Changed;
@@ -106,7 +110,7 @@ public sealed class Plugin : IDalamudPlugin
                 case "stop": director.Stop(); break;
                 case "settings": settings.Toggle(); break;
                 case "move": position.Toggle(); break;
-                default: library.Toggle(); break;
+                default: playing.Toggle(); break;
             }
         }) { HelpMessage = "Open the partner animation library. \"/plappy stop\" ends what plays, \"/plappy move\" moves your character." });
         mods.Changed();
@@ -114,13 +118,14 @@ public sealed class Plugin : IDalamudPlugin
             return;
         var preview = new PreviewWindow();
         windows.AddWindow(preview);
+        windows.AddWindow(preview.Panel);
         bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview) };
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>
     private void Tell(string text, bool problem)
     {
-        if (!library.IsOpen)
+        if (!playing.Seen)
             notifications.AddNotification(new Notification { Title = "Plappy", Content = text, Type = problem ? NotificationType.Warning : NotificationType.Info });
     }
 
@@ -150,7 +155,7 @@ public sealed class Plugin : IDalamudPlugin
         slappy.Received -= director.Receive;
         director.Notice -= Tell;
         penumbra.LibraryChanged -= mods.Changed;
-        pi.UiBuilder.OpenMainUi -= library.Toggle;
+        pi.UiBuilder.OpenMainUi -= playing.Toggle;
         pi.UiBuilder.OpenConfigUi -= settings.Toggle;
         host.Draw -= windows.Draw;
         windows.RemoveAllWindows();

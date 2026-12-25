@@ -8,12 +8,20 @@ using Plappy.Windows.Fancy;
 namespace Plappy.Windows;
 
 /// <summary>
-/// For development only: the widgets of <c>Fancy</c> with made-up data, so their look can be checked on a screenshot. The library lists the
-/// user's mods and must never be on one.
+/// For development only: Plappy's own widgets and views with made-up data, so their look can be checked on a screenshot. The library lists the
+/// user's mods and must never be on one. The scene is picked in the options of the window's header.
 /// </summary>
 internal sealed class PreviewWindow : ToolWindow
 {
     public const int Fewest = 2, Most = 4;
+
+    private const string Id = "Plappy preview###plappy-preview";
+
+    /// <summary>
+    /// What it can show: the widgets, the panel with nothing, one and both of its sections open and with everything refused, the dock below a
+    /// stand-in for the library, and the change from that to the panel.
+    /// </summary>
+    public static readonly string[] Scenes = ["widgets", "folded", "move", "slappy", "open", "problem", "dock", "transition"];
 
     private static readonly string[] Counts = ["2 roles", "3 roles", "4 roles"];
     private static readonly string[] Roles = ["Role A", "Role B", "Role C", "Role D"];
@@ -25,14 +33,80 @@ internal sealed class PreviewWindow : ToolWindow
     private RoleSeats seats = new(3);
     private bool burst, drift;
 
-    public PreviewWindow() : base("Plappy preview###plappy-preview")
+    private readonly PlayingDock dock = new();
+    private readonly Curtain curtain = new();
+    private readonly PlayingState state = new();
+    private readonly ViewSwitch views;
+
+    public PreviewWindow() : base(Id)
     {
-        Size = new Vector2(420, 700);
+        Size = new Vector2(980, 740);
         SizeCondition = ImGuiCond.FirstUseEver;
+        Panel = new PlayingWindow("Plappy preview panel###plappy-preview-panel", Id, state, curtain, Act);
+        views = new ViewSwitch(new ViewPair(this, Panel, curtain));
+        Fill(false);
     }
 
-    /// <summary>The window on screen when it was last drawn; empty before.</summary>
-    public (Vector2 At, Vector2 Size) Place { get; private set; }
+    /// <summary>The panel as the real one is, with the made-up data.</summary>
+    public PlayingWindow Panel { get; }
+
+    /// <summary>Whether the made-up animation plays.</summary>
+    public bool Playing { get; set; }
+
+    public string Scene { get; private set; } = Scenes[0];
+
+    /// <summary>What the pad, the lever and the dial added up to: right, away and up in seconds of a full push, and radians clockwise.</summary>
+    public Vector4 Moved { get; private set; }
+
+    public float Speed => state.Speed;
+
+    /// <summary>Seconds into the transition.</summary>
+    public float Transition => curtain.At;
+
+    /// <summary>Goes to a scene: the panel by itself, or this window.</summary>
+    public void Show(string scene)
+    {
+        Scene = scene;
+        (Panel.View.Open[0], Panel.View.Open[1]) = (scene is "move" or "open" or "problem", scene is "slappy" or "open" or "problem");
+        Fill(scene == "problem");
+        Playing = scene != "widgets";
+        // First, or an animation that begins would play the transition.
+        views.Frame(Playing);
+        views.Show(scene is not ("widgets" or "dock" or "transition"));
+    }
+
+    public void Hide()
+    {
+        Playing = false;
+        views.Frame(false);
+        IsOpen = Panel.IsOpen = false;
+    }
+
+    /// <summary>Plays the transition from the start, or holds it so many seconds in.</summary>
+    public void Play(float? hold)
+    {
+        views.Show(false);
+        if (hold is not { } at)
+            curtain.Start();
+        else if (curtain.Hold(at))
+            (IsOpen, Panel.IsOpen) = (false, true);
+    }
+
+    private void Fill(bool refused)
+    {
+        (state.Title, state.Cast, state.Elapsed) = ("Sample animation", "Role A: You, Role B: Sample One", 83);
+        state.Movable = ["Role A: You", "Role B: Sample One"];
+        state.Places = new PlaceState(true, true, true, true);
+        (state.Status, state.StatusIsProblem) = (refused ? "Sample One left." : string.Empty, refused);
+        state.SpeedProblem = refused ? "Your partner's Plappy is too old for this." : null;
+        state.MoveProblem = refused ? "Moving yourself needs Simple Heels." : null;
+        state.SlappyLoaded = state.DpsOn = !refused;
+    }
+
+    /// <summary>The window of the scene when it was last drawn; empty before.</summary>
+    public (Vector2 At, Vector2 Size) Place => Panel.IsOpen ? Panel.Place : place;
+
+    private (Vector2 At, Vector2 Size) place;
 
     /// <summary>The role each row sits on.</summary>
     public int[] Seats => seats.ToArray();
@@ -43,13 +117,87 @@ internal sealed class PreviewWindow : ToolWindow
     /// <summary>A burst of hearts in the next frame.</summary>
     public void Burst() => burst = true;
 
+    public override void PreOpenCheck() => views.Frame(Playing);
+
+    protected override void DrawExtraOptions()
+    {
+        foreach (var scene in Scenes)
+            if (ImGui.MenuItem(scene, string.Empty, scene == Scene))
+                Show(scene);
+        if (Scene != "transition")
+            return;
+        if (ImGui.Button("Play"))
+            Play(null);
+        var at = curtain.At;
+        ImGui.SameLine();
+        ImGui.SetNextItemWidth(160 * Theme.Current.Metrics.Scale);
+        if (Ui.Slider("##at", ref at, 0, Curtain.Length, "0.00 s"))
+            Play(at);
+    }
+
     protected override void DrawContent()
     {
-        var scale = Theme.Current.Metrics.Scale;
         var root = ImGuiP.GetCurrentWindow().RootWindow;
-        Place = (root.Pos, root.Size);
-        var draw = ImGui.GetWindowDrawList();
+        place = (root.Pos, root.Size);
+        if (Scene == "widgets")
+        {
+            if (ImGui.BeginChild("##widgets", new Vector2(500 * Theme.Current.Metrics.Scale, 0)))
+                DrawWidgets();
+            ImGui.EndChild();
+            return;
+        }
+        var did = new PlayingActions();
+        DrawPanes(ref did);
+        curtain.Cover();
+        Act(did);
+    }
 
+    /// <summary>As it is really done, on the made-up state.</summary>
+    private void Act(in PlayingActions did)
+    {
+        if (did.Stop)
+            Playing = false;
+        did.Switch(views);
+        state.Elapsed += ImGui.GetIO().DeltaTime * state.Speed;
+        state.Speed = did.Speed ?? state.Speed;
+        state.Who = did.Who ?? state.Who;
+        state.Handles ^= did.Handles;
+        state.Facing += did.Turn;
+        state.Slappy = did.Slappy ?? state.Slappy;
+        Moved += new Vector4(new Vector3(did.Push, did.Lift) * ImGui.GetIO().DeltaTime, did.Turn);
+    }
+
+    /// <summary>Something in the place of the library's three panes, without an animation or a picture, and the dock.</summary>
+    private void DrawPanes(ref PlayingActions did)
+    {
+        var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        var draw = ImGui.GetWindowDrawList();
+        var min = ImGui.GetCursorScreenPos();
+        var size = ImGui.GetContentRegionAvail() - new Vector2(0, PlayingDock.Height + ImGui.GetStyle().ItemSpacing.Y);
+        ImGui.Dummy(size);
+        var (side, details, gap) = (170 * scale, 270 * scale, 6 * scale);
+        var (panel, tile) = (ImGui.GetColorU32(palette.Panel), ImGui.GetColorU32(palette.Control));
+        var rounding = Theme.Current.Metrics.ChildRounding;
+        draw.AddRectFilled(min, min + size with { X = side }, panel, rounding);
+        for (var i = 0; i < 5; i++)
+            draw.AddRectFilled(min + new Vector2(8, 10 + i * 24) * scale, min + new Vector2(120 - i * 12, 22 + i * 24) * scale, tile, rounding);
+        var middle = min + new Vector2(side + gap, 0);
+        var wide = size.X - side - details - 2 * gap;
+        draw.AddRectFilled(middle, middle + new Vector2(wide, size.Y), panel, rounding);
+        var edge = 120 * scale;
+        for (var y = 8 * scale; y + edge < size.Y; y += edge + 8 * scale)
+            for (var x = 8 * scale; x + edge < wide; x += edge + 8 * scale)
+                draw.AddRectFilled(middle + new Vector2(x, y), middle + new Vector2(x + edge, y + edge), tile, rounding);
+        draw.AddRectFilled(min + new Vector2(size.X - details, 0), min + size, panel, rounding);
+        draw.AddText(min + new Vector2(size.X - details + 10 * scale, 10 * scale), ImGui.GetColorU32(palette.Muted), "Sample pane");
+        dock.Draw(state, ref did);
+    }
+
+    private void DrawWidgets()
+    {
+        var scale = Theme.Current.Metrics.Scale;
+        var draw = ImGui.GetWindowDrawList();
         var count = seats.Count - Fewest;
         ImGui.SetNextItemWidth(-1);
         if (Ui.Combo("##count", ref count, Counts))
@@ -81,7 +229,7 @@ internal sealed class PreviewWindow : ToolWindow
 
         var (min, size) = (ImGui.GetWindowPos(), ImGui.GetWindowSize());
         if (burst)
-            hearts.Burst(min + size / 2, 40, LibraryWindow.RoleColours);
+            hearts.Burst(min + size / 2, 40);
         burst = false;
         if (drift)
             hearts.Drift(min, min + size, 5, 60);

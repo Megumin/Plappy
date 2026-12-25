@@ -69,8 +69,10 @@ internal sealed class PositionGizmo(Director director)
             ImGui.SetNextFrameWantCaptureMouse(true);
         if (!dragging)
         {
+            // Only after a drag of its own: the playing view may be moving them.
+            if (held != null)
+                director.MoveDone();
             held = null;
-            director.MoveDone();
             return;
         }
         held = matrix;

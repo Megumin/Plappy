@@ -24,6 +24,8 @@ internal static class Hearts
     private static readonly Cell[] Sharp = [new(160, 64, 16), new(128, 64, 32), new(128, 0, 64), new(0, 0, 128)];
     private static readonly Cell Soft = new(0, 128, 64);
 
+    private static readonly Vector2[] Outline = Traced();
+
     private static IDalamudTextureWrap? texture;
 
     public static void Load(ITextureProvider textures)
@@ -64,6 +66,50 @@ internal static class Hearts
     /// <summary>The glow for a heart of that width; draw it first.</summary>
     public static void Glow(ImDrawListPtr draw, Vector2 centre, float size, Vector4 colour, float rotation = 0) =>
         Quad(draw, centre, size * GlowExtent / HalfWidth, Soft, colour, rotation);
+
+    /// <summary>
+    /// A heart of any width with a clean edge, from one colour at the top to the other at the bottom. For one that fills a view, where the
+    /// texture would be a blur.
+    /// </summary>
+    public static void Fill(ImDrawListPtr draw, Vector2 centre, float size, Vector4 top, Vector4 bottom)
+    {
+        // On a whole pixel, so nothing shows where the halves meet.
+        centre.X = MathF.Round(centre.X);
+        var unit = size / 2 / HalfWidth;
+        var start = draw.VtxBuffer.Size;
+        for (var i = 0; i < Outline.Length; i++)
+            draw.PathLineTo(centre + Outline[i] * unit);
+        draw.PathFillConvex(uint.MaxValue);
+        for (var i = Outline.Length - 1; i >= 0; i--)
+            draw.PathLineTo(centre + Outline[i] * new Vector2(-unit, unit));
+        draw.PathFillConvex(uint.MaxValue);
+        Paint.Shade(draw, start, centre - new Vector2(0, unit), centre + new Vector2(0, unit), top, bottom);
+    }
+
+    /// <summary>The right half of the curve from the notch to the tip, about the heart's middle, y down.</summary>
+    private static Vector2[] Traced()
+    {
+        const int points = 64;
+        var outline = new Vector2[points + 1];
+        for (var i = 0; i <= points; i++)
+        {
+            var (sin, cos) = MathF.SinCos(MathF.PI / 2 - MathF.PI * i / points);
+            // Every ray from the curve's origin leaves the heart once.
+            var (within, beyond) = (0f, 2f);
+            for (var step = 0; step < 24; step++)
+            {
+                var far = (within + beyond) / 2;
+                var (x, y) = (cos * far, sin * far);
+                var round = x * x + y * y - 1;
+                if (round * round * round - x * x * y * y * y <= 0)
+                    within = far;
+                else
+                    beyond = far;
+            }
+            outline[i] = new Vector2(i is 0 or points ? 0 : cos * within, Middle - sin * within);
+        }
+        return outline;
+    }
 
     private static void Quad(ImDrawListPtr draw, Vector2 centre, float edge, Cell cell, Vector4 colour, float rotation)
     {

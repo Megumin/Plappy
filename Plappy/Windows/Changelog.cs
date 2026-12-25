@@ -18,6 +18,8 @@ internal static class Changelog
             Highlight("In GPose, pick who plays each role: you, anyone in the scene, or a partner Plappy adds. You don't have to take a role yourself."),
             Highlight("New partners in GPose: a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Set up presets in the settings. Presets from Instant Edit are listed too."),
             Highlight("Partners stay in GPose when an animation ends, and the next one uses them again. Remove them in the Partners list under Play here, or leave GPose."),
+            Highlight("While an animation plays, a small control panel takes the library's place: stop, speed, and a pad, a lever and a dial to move and turn people. It keeps its own spot on screen, and the library comes back when the animation ends."),
+            Highlight("Speed: a running animation can play at 25 % to 200 %. With partners, everyone needs this version."),
             Highlight("Roles are picked with sliders: everyone has one, and dragging it onto a role moves whoever was there out of the way."),
             Entry("The Move button works in GPose too: pick anyone in the animation and drag them. Moving someone with a posing plugin is kept as well. Moving the first role moves the whole group."),
             Entry("In GPose, Save places keeps where everyone stands with the animation."),

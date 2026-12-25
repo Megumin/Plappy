@@ -15,6 +15,7 @@
     <Compile Include="..\Plappy\Library\*.cs" LinkBase="Plugin\Library" />
     <Compile Include="..\Plappy\Sync\*.cs" LinkBase="Plugin\Sync" />
     <Compile Include="..\Plappy\Windows\Changelog.cs" LinkBase="Plugin\Windows" />
+    <Compile Include="..\Plappy\Windows\ViewSwitch.cs" LinkBase="Plugin\Windows" />
     <EmbeddedResource Include="..\Plappy\Resources\silent.scd" LogicalName="silent.scd" />
   </ItemGroup>
 

@@ -65,7 +65,7 @@ internal static class RoleSliders
         DrawTrack(draw, left, right, first, last, y, seats.Count, colours, lit);
 
         var centre = new Vector2(steps > 0 ? Soften(first + (last - first) * at / steps) : (left + right) / 2, y);
-        DrawKnob(draw, centre, knob * (1 + .1f * lit), Under(at, seats.Count, colours), lit);
+        Paint.Knob(draw, centre, knob * (1 + .1f * lit), Under(at, seats.Count, colours), lit);
         if (you)
             Hearts.Draw(draw, centre + new Vector2(0, .5f * scale), knob * (1.05f + .2f * lit * Motion.Beat(Motion.Id(item, 2), 1.3f)), new Vector4(1, 1, 1, .95f));
         return role != seats[row];
@@ -98,16 +98,6 @@ internal static class RoleSliders
         draw.AddRect(new Vector2(left, y - half), new Vector2(right, y + half), ImGui.GetColorU32(new Vector4(1, 1, 1, .08f)), half, ImDrawFlags.None, 1);
         for (var i = 0; count > 1 && i < count; i++)
             draw.AddCircleFilled(new Vector2(first + (last - first) * i / (count - 1), y), 2.5f * scale, ImGui.GetColorU32(Paint.Mix(Of(i, colours), Vector4.One, .35f)));
-    }
-
-    private static void DrawKnob(ImDrawListPtr draw, Vector2 centre, float radius, Vector4 colour, float lit)
-    {
-        var scale = Theme.Current.Metrics.Scale;
-        Paint.Glow(draw, centre, radius, Paint.Fade(colour, .22f + .43f * lit), (4 + 5 * lit) * scale);
-        draw.AddCircleFilled(centre + new Vector2(0, 1.5f * scale), radius + .5f * scale, ImGui.GetColorU32(new Vector4(0, 0, 0, .35f)));
-        Paint.GradientCircle(draw, centre, radius, Paint.Mix(colour, Vector4.One, .28f), Paint.Mix(colour, new Vector4(0, 0, 0, 1), .18f));
-        draw.AddCircleFilled(centre - new Vector2(.32f, .42f) * radius, .24f * radius, ImGui.GetColorU32(new Vector4(1, 1, 1, .45f)));
-        draw.AddCircle(centre, radius - .5f * scale, ImGui.GetColorU32(new Vector4(1, 1, 1, .4f + .3f * lit)), 0, 1.3f * scale);
     }
 
     /// <summary>The colour of the role under the knob, mixed with the next one's on the way there.</summary>

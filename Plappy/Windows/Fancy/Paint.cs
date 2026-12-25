@@ -18,6 +18,9 @@ internal static class Paint
     /// <summary>Where they end.</summary>
     public static readonly Vector4 Violet = new(.66f, .50f, .97f, 1);
 
+    /// <summary>From one to the other, for what ends something.</summary>
+    public static readonly Vector4 Rose = new(.95f, .36f, .47f, 1), DeepRose = new(.76f, .20f, .43f, 1);
+
     public static Vector4 Mix(Vector4 from, Vector4 to, float part) => Vector4.Lerp(from, to, Math.Clamp(part, 0, 1));
 
     /// <summary>The colour with its alpha times <paramref name="alpha"/>.</summary>
@@ -64,6 +67,38 @@ internal static class Paint
             draw.AddCircleFilled(centre, radius + size * i / GlowLayers, Layer(colour, i));
     }
 
+    /// <summary>A round knob with light from above. <paramref name="lit"/> is 0 at rest to 1 while it is dragged.</summary>
+    public static void Knob(ImDrawListPtr draw, Vector2 centre, float radius, Vector4 colour, float lit)
+    {
+        var scale = Theme.Current.Metrics.Scale;
+        Glow(draw, centre, radius, Fade(colour, .22f + .43f * lit), (4 + 5 * lit) * scale);
+        draw.AddCircleFilled(centre + new Vector2(0, 1.5f * scale), radius + .5f * scale, ImGui.GetColorU32(new Vector4(0, 0, 0, .35f)));
+        GradientCircle(draw, centre, radius, Mix(colour, Vector4.One, .28f), Mix(colour, new Vector4(0, 0, 0, 1), .18f));
+        draw.AddCircleFilled(centre - new Vector2(.32f, .42f) * radius, .24f * radius, ImGui.GetColorU32(new Vector4(1, 1, 1, .45f)));
+        draw.AddCircle(centre, radius - .5f * scale, ImGui.GetColorU32(new Vector4(1, 1, 1, .4f + .3f * lit)), 0, 1.3f * scale);
+    }
+
+    /// <summary>Gradient text on one line of a width. What is too long ends in three dots, drawn because the game's font has none. Whether it was.</summary>
+    public static bool CutText(ImDrawListPtr draw, Vector2 at, float width, string text, Vector4 from, Vector4 to)
+    {
+        if (ImGui.CalcTextSize(text).X <= width)
+        {
+            GradientText(draw, at, text, from, to);
+            return false;
+        }
+        var scale = Theme.Current.Metrics.Scale;
+        var end = at.X + width - 13 * scale;
+        draw.PushClipRect(at, new Vector2(end, at.Y + ImGui.GetTextLineHeight()), true);
+        GradientText(draw, at, text, from, to);
+        draw.PopClipRect();
+        for (var i = 0; i < 3; i++)
+            draw.AddCircleFilled(new Vector2(end + (3 + 4 * i) * scale, at.Y + .76f * ImGui.GetTextLineHeight()), 1.1f * scale, ImGui.GetColorU32(to));
+        return true;
+    }
+
+    /// <summary>The colour of text on a fill: dark on a light one, light on a dark one.</summary>
+    public static Vector4 Ink(Vector4 fill) => .3f * fill.X + .59f * fill.Y + .11f * fill.Z > .5f ? Theme.Current.Palette.OnAccent : new Vector4(1, 1, 1, .95f);
+
     /// <summary>The size of an icon.</summary>
     public static Vector2 IconSize(FontAwesomeIcon icon)
     {
@@ -90,7 +125,7 @@ internal static class Paint
     private static uint Layer(Vector4 colour, int layer) => ImGui.GetColorU32(Fade(colour, 2f * (GlowLayers - layer + 1) / (GlowLayers * (GlowLayers + 1))));
 
     /// <summary>Colours what was drawn in white since <paramref name="start"/>, by how far each vertex is from a to b. The soft edges keep their alpha.</summary>
-    private static unsafe void Shade(ImDrawListPtr draw, int start, Vector2 a, Vector2 b, Vector4 from, Vector4 to)
+    public static unsafe void Shade(ImDrawListPtr draw, int start, Vector2 a, Vector2 b, Vector4 from, Vector4 to)
     {
         var vertices = draw.VtxBuffer.Data;
         var count = draw.VtxBuffer.Size;

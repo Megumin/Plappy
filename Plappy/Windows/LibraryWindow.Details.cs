@@ -283,7 +283,7 @@ internal sealed partial class LibraryWindow
         {
             var problem = CastPlan.Problem(picks);
             if (BigButton.Draw("##gpose", "Play here", FontAwesomeIcon.Play, complete && !busy && known && problem == null, -1))
-                note = director.PlayInGPose(placed!, [.. picks], plan) ?? string.Empty;
+                Began(director.PlayInGPose(placed!, [.. picks], plan));
             Ui.Tooltip(problem ?? "Plays on whoever is picked for each role. Partners Plappy adds stay until you remove them or leave GPose.");
             DrawCast();
         }
@@ -292,13 +292,13 @@ internal sealed partial class LibraryWindow
             var chosen = animation.Roles.Select((_, i) => i == myRole ? null : slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[i])).ToList();
             var ready = complete && animation.Roles.Count > 1 && chosen.Where((_, i) => i != myRole).All(CanPlay);
             if (BigButton.Draw("##shared", animation.Roles.Count > 2 ? "Play with partners" : "Play with partner", FontAwesomeIcon.UserFriends, ready && !busy && known, -1))
-                note = director.Invite(placed!, myRole, chosen, plan) ?? string.Empty;
+                Began(director.Invite(placed!, myRole, chosen, plan));
             if (!ready)
                 Ui.Tooltip(!slappy.Ready ? $"Playing with others needs Slappy & Grabby {SlappyLink.Needs} or newer."
                     : animation.Roles.Count < 2 ? "Only one side was found. Add the partner's with Edit roles."
                     : "Pick a partner for every role: someone connected in Slappy & Grabby who is near you and has Plappy.");
             if (Ui.IconTextButton(FontAwesomeIcon.User, "Play only on me", width: ImGui.GetContentRegionAvail().X, enabled: complete && !busy))
-                note = director.PlaySolo(animation, myRole) ?? string.Empty;
+                Began(director.PlaySolo(animation, myRole));
         }
         if (!complete)
             Ui.HintWrapped("A role has no animation yet. Set it with Edit roles.");

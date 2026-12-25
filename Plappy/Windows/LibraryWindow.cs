@@ -15,6 +15,9 @@ namespace Plappy.Windows;
 /// </summary>
 internal sealed partial class LibraryWindow : ToolWindow
 {
+    /// <summary>The window's name.</summary>
+    public const string Id = "Plappy###plappy-library";
+
     private const string KofiUrl = "https://ko-fi.com/luci_xiv", DiscordUrl = "https://discord.gg/w5vzsPXsE7";
 
     private readonly Configuration config;
@@ -30,7 +33,10 @@ internal sealed partial class LibraryWindow : ToolWindow
     private readonly Pictures pictures;
     private readonly PictureJob job;
     private readonly Func<bool> inGPose;
-    private readonly Action openPosition, openSettings;
+    private readonly PositionWindow position;
+    private readonly PlayingControl playing;
+    private readonly PlayingDock dock = new();
+    private readonly Action openSettings;
     private readonly FileDialogManager dialogs = new();
 
     private LibraryView view = LibraryView.Pairs;
@@ -51,10 +57,10 @@ internal sealed partial class LibraryWindow : ToolWindow
     private string note = string.Empty;
 
     public LibraryWindow(Configuration config, Action saveConfig, SettingsWindow settings, PositionWindow position, ChangelogWindow changelog, LibraryStore library, ModLibrary mods, Director director, Cast cast, PresetBook presets,
-        SlappyLink slappy, PenumbraLink penumbra, WireMaker wires, Pictures pictures, PictureJob job, Func<bool> inGPose, IPluginLog log) : base("Plappy###plappy-library")
+        SlappyLink slappy, PenumbraLink penumbra, WireMaker wires, Pictures pictures, PictureJob job, PlayingControl playing, Func<bool> inGPose, IPluginLog log) : base(Id)
     {
         (this.config, this.saveConfig, this.library, this.mods, this.director, this.slappy, this.penumbra) = (config, saveConfig, library, mods, director, slappy, penumbra);
-        (this.wires, this.pictures, this.job, this.inGPose, openPosition) = (wires, pictures, job, inGPose, position.Toggle);
+        (this.wires, this.pictures, this.job, this.inGPose, this.position) = (wires, pictures, job, inGPose, position);
         (this.cast, this.presets) = (cast, presets);
         openSettings = () =>
         {
@@ -63,6 +69,8 @@ internal sealed partial class LibraryWindow : ToolWindow
         };
         Size = new Vector2(980, 620);
         SizeCondition = ImGuiCond.FirstUseEver;
+        this.playing = playing;
+        playing.Attach(this);
         // The same four in the same order as in the author's other plugins.
         HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Heart, "♥ Support me on Ko-fi", () => OpenPage(KofiUrl)));
         HeaderActions.Add(new HeaderAction(FontAwesomeIcon.Comments, "Join the Discord", () => OpenPage(DiscordUrl)));
@@ -78,9 +86,10 @@ internal sealed partial class LibraryWindow : ToolWindow
 
     public override void OnOpen() => mods.Recheck();
 
-    /// <summary>Every frame, also while closed: the cast is for one visit to GPose.</summary>
+    /// <summary>Every frame, also while closed: the cast is for one visit to GPose, and what plays decides which window is open.</summary>
     public override void PreOpenCheck()
     {
+        playing.Frame();
         if (picks.Length > 0 && !inGPose())
             picks = [];
     }
@@ -96,8 +105,31 @@ internal sealed partial class LibraryWindow : ToolWindow
             return;
         }
         DrawPlaying();
-        var scale = Theme.Current.Metrics.Scale;
         var height = ImGui.GetContentRegionAvail().Y;
+        if (playing.Plays)
+        {
+            DrawPanes(height - PlayingDock.Height - ImGui.GetStyle().ItemSpacing.Y);
+            var did = new PlayingActions();
+            dock.Draw(playing.State, ref did);
+            playing.Act(did);
+        }
+        else
+            DrawPanes(height);
+        playing.Curtain.Cover();
+    }
+
+    /// <summary>After one of the play buttons: what was wrong, or on to the panel.</summary>
+    private void Began(string? problem)
+    {
+        note = problem ?? string.Empty;
+        if (problem == null)
+            playing.Began();
+    }
+
+    /// <summary>The library: the sidebar, the tiles, and the picked animation.</summary>
+    private void DrawPanes(float height)
+    {
+        var scale = Theme.Current.Metrics.Scale;
         var sidebar = config.Sidebar * scale;
         if (ImGui.BeginChild("##plappy-sidebar", new Vector2(sidebar, height)))
             DrawSidebar();
@@ -131,7 +163,7 @@ internal sealed partial class LibraryWindow : ToolWindow
         ImGui.EndChild();
     }
 
-    /// <summary>What plays now, with Stop, or how the last one ended.</summary>
+    /// <summary>The picture job at work, or how the last animation ended.</summary>
     private void DrawPlaying()
     {
         if (job.Running)
@@ -146,28 +178,7 @@ internal sealed partial class LibraryWindow : ToolWindow
             ImGui.Separator();
             return;
         }
-        if (director.Active)
-        {
-            if (Ui.DangerButton("Stop##playing"))
-            {
-                director.Stop();
-                return;
-            }
-            ImGui.SameLine();
-            if (Ui.IconTextButton(FontAwesomeIcon.ArrowsAlt, "Move"))
-                openPosition();
-            Ui.Tooltip(inGPose() ? "Move and turn anyone in this animation." : "Move and turn your character, and keep it with this animation.");
-            ImGui.SameLine();
-            ImGui.AlignTextToFramePadding();
-            ImGui.TextUnformatted(director.Title ?? string.Empty);
-            if (director.Status.Length > 0)
-            {
-                ImGui.SameLine();
-                Ui.Muted(director.Status);
-            }
-            ImGui.Separator();
-        }
-        else if (director is { Status.Length: > 0, StatusIsProblem: true })
+        if (director is { Active: false, Status.Length: > 0, StatusIsProblem: true })
             Ui.Banner("play-problem", Severity.Warning, director.Status);
     }
 
@@ -270,7 +281,7 @@ internal sealed partial class LibraryWindow : ToolWindow
             note = job.Start(shown.Where(each => each.Roles.Count > 1 && library.Note(each.Id)?.Picture == null).Select(each => each.Id)) ?? string.Empty;
         ImGui.SameLine();
         if (Ui.IconButton("move", FontAwesomeIcon.ArrowsAlt, "Move your character"))
-            openPosition();
+            position.Toggle();
         ImGui.SameLine();
         if (Ui.IconButton("refresh", FontAwesomeIcon.Sync, "Look through your mods again"))
             mods.Changed();

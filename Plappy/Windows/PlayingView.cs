@@ -1,0 +1,248 @@
+using System.Numerics;
+using Dalamud.Bindings.ImGui;
+using Dalamud.Interface;
+using LinkUi;
+using Plappy.Windows.Fancy;
+
+namespace Plappy.Windows;
+
+/// <summary>
+/// What is in the panel that is there while an animation plays, small enough to stay open next to the game. A line with what plays, the speed,
+/// and chips that open the rest below. It knows nothing of the game: a <see cref="PlayingState"/> goes in, <see cref="PlayingActions"/> come out.
+/// </summary>
+internal sealed class PlayingView
+{
+    // At 100 %: how far the lines come up as the view appears, and the pad's height.
+    private const float Rise = 14, Pad = 88;
+
+    private static readonly (string Name, FontAwesomeIcon Icon)[] Sections = [("Move", FontAwesomeIcon.ArrowsAlt), ("Slappy", FontAwesomeIcon.Heart)];
+
+    private readonly HeartParticles drift = new(), pops = new();
+    private readonly SpeedSlider speed = new();
+    private int clock = -1;
+    private string clockText = string.Empty, tip = string.Empty;
+    private (string? Title, string? Cast) tipFor;
+    // How far below its place the line that is being drawn is.
+    private float below;
+
+    /// <summary>Which sections are open: moving, and Slappy's.</summary>
+    public bool[] Open { get; } = new bool[Sections.Length];
+
+    /// <summary>In all of the window. The cursor is below the last line afterwards, however high the window is.</summary>
+    public void Draw(PlayingState state, ref PlayingActions did, Curtain curtain)
+    {
+        var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        var draw = ImGui.GetWindowDrawList();
+        var (min, max) = (ImGui.GetWindowPos(), ImGui.GetWindowPos() + ImGui.GetWindowSize());
+        // Over the padding too, inside the border.
+        draw.PushClipRect(min + Vector2.One, max - Vector2.One, false);
+        Paint.GradientRect(draw, min, max, Paint.Fade(Paint.Violet, .10f), Paint.Fade(Paint.Pink, .07f), ImGui.GetStyle().WindowRounding, down: true);
+        // About three at a time, faint and behind everything.
+        drift.Drift(min, max, 3 * 20 * scale / Math.Max(1, max.Y - min.Y), 20, .18f);
+        drift.Draw(draw, min, max);
+        draw.PopClipRect();
+
+        Begin(0, curtain);
+        DrawHeader(state, ref did);
+        End();
+        Begin(1, curtain);
+        DrawSpeed(state, ref did);
+        End();
+        Begin(2, curtain);
+        DrawChips();
+        for (var i = 0; i < Sections.Length; i++)
+        {
+            if (!Open[i])
+                continue;
+            var at = ImGui.GetCursorScreenPos();
+            Paint.GradientRect(draw, at, at + new Vector2(ImGui.GetContentRegionAvail().X, Math.Max(1, scale)), Paint.Fade(Paint.Pink, .35f), Paint.Fade(Paint.Violet, .35f), 0);
+            ImGui.Dummy(new Vector2(1, 1));
+            ImGui.PushID(i);
+            if (i == 0)
+                DrawMove(state, ref did);
+            else
+                SlappySection.Draw(state, ref did, pops);
+            ImGui.PopID();
+        }
+        End();
+        // The way the lines come up mustn't bring a scrollbar.
+        ImGuiP.GetCurrentWindow().DC.CursorMaxPos.Y = ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().ItemSpacing.Y;
+        pops.Draw(draw, min, max);
+    }
+
+    private void Begin(int line, Curtain curtain)
+    {
+        var entered = curtain.Entered(line);
+        below = MathF.Round((1 - entered) * Rise * Theme.Current.Metrics.Scale);
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() + below);
+        ImGui.PushStyleVar(ImGuiStyleVar.Alpha, ImGui.GetStyle().Alpha * Math.Max(.001f, entered));
+    }
+
+    private void End()
+    {
+        ImGui.PopStyleVar();
+        ImGui.SetCursorPosY(ImGui.GetCursorPosY() - below);
+    }
+
+    private void DrawHeader(PlayingState state, ref PlayingActions did)
+    {
+        var palette = Theme.Current.Palette;
+        var scale = Theme.Current.Metrics.Scale;
+        var draw = ImGui.GetWindowDrawList();
+        var start = ImGui.GetCursorScreenPos();
+        var end = start.X + ImGui.GetContentRegionAvail().X;
+        var height = ImGui.GetFrameHeight();
+        var y = start.Y + height / 2;
+
+        var beat = Motion.Beat(ImGui.GetID("beat"), 1.1f * state.Speed);
+        var centre = new Vector2(start.X + 11 * scale, y);
+        Hearts.Glow(draw, centre, 18 * scale, Paint.Fade(Paint.Pink, .3f + .3f * beat));
+        Hearts.Draw(draw, centre, (18 + 3 * beat) * scale, Paint.Mix(Paint.Pink, Vector4.One, .12f * beat));
+
+        var close = new Vector2(MathF.Round(16 * scale), height);
+        ImGui.SetCursorScreenPos(new Vector2(end - close.X, start.Y));
+        if (ImGui.InvisibleButton("##hide", close))
+            did.Hide = true;
+        var cross = new Vector2(MathF.Round(end - close.X / 2) + .5f, MathF.Round(y) + .5f);
+        var (arm, ink) = (3.5f * scale, ImGui.GetColorU32(ImGui.IsItemHovered() ? palette.Text : palette.Hint));
+        draw.AddLine(cross - new Vector2(arm), cross + new Vector2(arm), ink, 1.5f * scale);
+        draw.AddLine(cross + new Vector2(-arm, arm), cross + new Vector2(arm, -arm), ink, 1.5f * scale);
+        Ui.Tooltip("Hides this; the animation goes on. /plappy shows it again.");
+
+        var button = new Vector2(MathF.Round(28 * scale), height);
+        var x = end - close.X - 2 * scale - button.X;
+        ImGui.SetCursorScreenPos(new Vector2(x, start.Y));
+        if (Chip.Draw("##stop", string.Empty, true, size: button, from: Paint.Rose, to: Paint.DeepRose, icon: FontAwesomeIcon.Stop))
+            did.Stop = true;
+        Ui.Tooltip("Stop");
+        x -= button.X + 4 * scale;
+        ImGui.SetCursorScreenPos(new Vector2(x, start.Y));
+        if (Chip.Draw("##library", string.Empty, false, size: button, icon: FontAwesomeIcon.List))
+            did.Library = true;
+        Ui.Tooltip("To the library. The animation goes on.");
+        if (state.Elapsed is { } elapsed)
+        {
+            var text = Clock(elapsed);
+            x -= ImGui.CalcTextSize(text).X + 8 * scale;
+            draw.AddText(new Vector2(MathF.Round(x), MathF.Round(y - ImGui.GetTextLineHeight() / 2)), ImGui.GetColorU32(palette.Muted), text);
+        }
+
+        var left = start.X + 26 * scale;
+        var room = Math.Max(1, x - 8 * scale - left);
+        using (Fonts.Title())
+            Paint.CutText(draw, new Vector2(left, MathF.Round(y - ImGui.GetTextLineHeight() / 2)), room, state.Title, Paint.Mix(Paint.Pink, Vector4.One, .15f), Paint.Mix(Paint.Violet, Vector4.One, .15f));
+        ImGui.SetCursorScreenPos(start with { X = left });
+        ImGui.Dummy(new Vector2(room, height));
+        if (tipFor != (state.Title, state.Cast))
+            (tipFor, tip) = ((state.Title, state.Cast), state.Cast.Length > 0 ? $"{state.Title}\n{state.Cast}" : state.Title);
+        Ui.Tooltip(tip);
+
+        ImGui.SetCursorScreenPos(start with { Y = start.Y + height + ImGui.GetStyle().ItemSpacing.Y });
+        if (state.Status.Length == 0)
+            return;
+        if (state.StatusIsProblem)
+        {
+            using var _ = Style.Override().Colour(ImGuiCol.Text, palette.Warning);
+            ImGui.PushTextWrapPos(0);
+            ImGui.TextUnformatted(state.Status);
+            ImGui.PopTextWrapPos();
+            return;
+        }
+        var at = ImGui.GetCursorScreenPos();
+        var cut = Paint.CutText(draw, at, end - at.X, state.Status, palette.Muted, palette.Muted);
+        ImGui.Dummy(new Vector2(end - at.X, ImGui.GetTextLineHeight()));
+        if (cut)
+            Ui.Tooltip(state.Status);
+    }
+
+    private void DrawSpeed(PlayingState state, ref PlayingActions did)
+    {
+        var palette = Theme.Current.Palette;
+        var start = ImGui.GetCursorScreenPos();
+        var available = ImGui.GetContentRegionAvail().X;
+        ImGui.SetNextItemWidth(available - ImGui.CalcTextSize("200 %").X - 6 * Theme.Current.Metrics.Scale);
+        speed.Draw(state, ref did);
+        // From the right, so it stays there with fewer digits.
+        var percent = FancySlider.Percent(speed.Shown(state));
+        ImGui.GetWindowDrawList().AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round((ImGui.GetItemRectMin().Y + ImGui.GetItemRectMax().Y - ImGui.GetTextLineHeight()) / 2)),
+            ImGui.GetColorU32(state.SpeedProblem == null ? palette.Text : palette.Disabled), percent);
+        if (state.SpeedProblem is { } problem)
+            Ui.HintWrapped(problem);
+        else if (state.PacedElsewhere)
+            Ui.HintWrapped("Slappy & Grabby sets the pace right now.");
+    }
+
+    private void DrawChips()
+    {
+        var gap = 6 * Theme.Current.Metrics.Scale;
+        var size = new Vector2(MathF.Floor((ImGui.GetContentRegionAvail().X - gap * (Sections.Length - 1)) / Sections.Length), 0);
+        for (var i = 0; i < Sections.Length; i++)
+        {
+            if (i > 0)
+                ImGui.SameLine(0, gap);
+            if (Chip.Draw(Sections[i].Name, Sections[i].Name, Open[i], size: size, icon: Sections[i].Icon))
+                Open[i] = !Open[i];
+        }
+    }
+
+    private static void DrawMove(PlayingState state, ref PlayingActions did)
+    {
+        if (state.MoveProblem is { } problem)
+        {
+            Ui.HintWrapped(problem);
+            return;
+        }
+        var scale = Theme.Current.Metrics.Scale;
+        var right = ImGui.GetCursorScreenPos().X + ImGui.GetContentRegionAvail().X;
+        for (var i = 0; state.Movable.Count > 1 && i < state.Movable.Count; i++)
+        {
+            var wide = Math.Min(Chip.Width(state.Movable[i]), ImGui.GetContentRegionAvail().X);
+            if (i > 0 && ImGui.GetItemRectMax().X + 4 * scale + wide <= right)
+                ImGui.SameLine(0, 4 * scale);
+            ImGui.PushID(i);
+            if (Chip.Draw("##who", state.Movable[i], i == state.Who, size: new Vector2(wide, 0)))
+                did.Who = i;
+            ImGui.PopID();
+        }
+
+        var (pad, lever, icon) = (MathF.Round(Pad * scale), MathF.Round(28 * scale), MathF.Round(30 * scale));
+        var at = ImGui.GetCursorScreenPos();
+        var gap = MathF.Floor((right - at.X - 2 * pad - lever - icon) / 3);
+        did.Held = JogPad.Draw("##pad", pad, out did.Push);
+        Tip("Drag to move across the ground, as the camera sees it: the further, the faster. Shift is slower.");
+        ImGui.SetCursorScreenPos(at + new Vector2(pad + gap, 0));
+        did.Held |= Lever.Draw("##lever", new Vector2(lever, pad), out did.Lift);
+        Tip("Drag to lift or lower. Shift is slower.");
+        ImGui.SetCursorScreenPos(at + new Vector2(pad + lever + 2 * gap, 0));
+        did.Held |= Dial.Draw("##dial", pad, state.Facing, out did.Turn);
+        Tip("Drag round to turn. Up is away from the camera.");
+
+        // What becomes of the place, and the handles: together as high as the pad.
+        var (count, between) = (PlaceButtons.Icons(state.Places) + 1, 3 * scale);
+        var button = new Vector2(icon, MathF.Floor((pad - between * (count - 1)) / count));
+        ImGui.SetCursorScreenPos(new Vector2(right - icon, at.Y));
+        did.Place = PlaceButtons.DrawIcons(state.Places, button, between);
+        ImGui.SetCursorScreenPos(new Vector2(right - icon, at.Y + pad - button.Y));
+        if (Chip.Draw("##handles", string.Empty, state.Handles, size: button, icon: FontAwesomeIcon.Cube))
+            did.Handles = true;
+        Ui.Tooltip("Handles in the world: arrows and a ring on whoever is picked here, to drag with the mouse.");
+        ImGui.SetCursorScreenPos(at);
+        ImGui.Dummy(new Vector2(1, pad));
+
+        static void Tip(string text)
+        {
+            if (!ImGui.IsItemActive())
+                Ui.Tooltip(text);
+        }
+    }
+
+    /// <summary>Minutes and seconds, made anew once a second.</summary>
+    private string Clock(double seconds)
+    {
+        var whole = (int)Math.Max(0, seconds);
+        if (whole != clock)
+            (clock, clockText) = (whole, $"{whole / 60}:{whole % 60:00}");
+        return clockText;
+    }
+}
