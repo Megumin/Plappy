@@ -127,7 +127,7 @@ public sealed class Plugin : IDalamudPlugin
         var preview = new PreviewWindow();
         windows.AddWindow(preview);
         windows.AddWindow(preview.Panel);
-        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Queue = queue, Slappy = slappy, Panel = new SlappyPanel(director, slappy) };
+        bridge = new BridgeTools(pi, framework, log, config, director, cast, presets, store, wires, job, player, penumbra, glamourer, sizes, objects, client) { Preview = new UiPreview(preview), Mods = mods, Queue = queue, Slappy = slappy, Panel = new SlappyPanel(director, slappy) };
     }
 
     /// <summary>For someone who only said yes at Slappy's prompt, and has no window of Plappy's open to read it in.</summary>

@@ -46,6 +46,7 @@ internal sealed unsafe class BridgeTools : IDisposable
     private volatile bool disposed;
 
     public required UiPreview Preview { private get; init; }
+    public required ModLibrary Mods { private get; init; }
     public required PlayQueue Queue { private get; init; }
     public required SlappyLink Slappy { private get; init; }
     public required SlappyPanel Panel { private get; init; }
@@ -167,10 +168,11 @@ internal sealed unsafe class BridgeTools : IDisposable
         }
         catch (Exception e)
         {
-            // As the result: Dalamud's IPC would hide the message behind one of its own.
+            // As the result: Dalamud's IPC would hide the message behind one of its own. Also as the problem, where a script looks for why nothing
+            // was done: without one there it would take this for done.
             if (e is not ArgumentException)
                 log.Warning(e, $"XIV Bridge: {tool} failed.");
-            return JsonSerializer.Serialize(new { error = $"{e.GetType().Name}: {e.Message}" }, JsonOptions);
+            return JsonSerializer.Serialize(new { problem = e.Message, error = $"{e.GetType().Name}: {e.Message}" }, JsonOptions);
         }
     }
 
@@ -346,7 +348,7 @@ internal sealed unsafe class BridgeTools : IDisposable
     /// <summary>Whether it could be tried, and then why it doesn't play, or null.</summary>
     private (bool Tried, string? Problem) Begin(string id, List<string> picks)
     {
-        var animation = library.Find(id) ?? throw new ArgumentException($"The library has no animation '{id}'.");
+        var animation = Known(id);
         if (job.Running)
             return (true, "Plappy is taking pictures.");
         if (animation.Roles.Count == 0 || animation.Roles.Any(role => role.Key.Length == 0 || role.Mod.Length == 0))
@@ -354,6 +356,10 @@ internal sealed unsafe class BridgeTools : IDisposable
         wires.Recheck(animation);
         return wires.Placed(animation) is { } placed ? (true, director.PlayInGPose(placed, [.. picks.Select(Pick)], null)) : (false, null);
     }
+
+    /// <summary>The library's animation of that id. For some seconds after a load there are only the user's own.</summary>
+    private PairAnimation Known(string id) => library.Find(id) ??
+        throw new ArgumentException(Mods.Settled ? $"The library has no animation '{id}'." : $"The mods are still being looked through, and '{id}' isn't found yet: try again in some seconds.");
 
     private static List<string> Picks(JsonObject arguments) => arguments["picks"] is JsonArray list
         ? [.. list.Select(pick => pick is JsonValue value && value.TryGetValue<string>(out var text) ? text : throw new ArgumentException("Every pick must be text."))]
@@ -396,7 +402,7 @@ internal sealed unsafe class BridgeTools : IDisposable
                 break;
             case "add":
                 var id = Needed(arguments, "id");
-                var animation = library.Find(id) ?? throw new ArgumentException($"The library has no animation '{id}'.");
+                var animation = Known(id);
                 CastPick[]? picks = client.IsGPosing ? [.. Picks(arguments).Select(Pick)] : null;
                 var role = picks == null ? Number(arguments, "role") ?? 0 : Math.Max(0, Array.FindIndex(picks, pick => pick is CastPick.You));
                 problem = Queue.Add(new PlayRequest(id, role, new string?[animation.Roles.Count], picks), animation.Name, Wait());

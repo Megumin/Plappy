@@ -198,6 +198,23 @@ internal static class PlayQueueScenarios
         table.Pass(5000);
         Check(table is { Tried: "a a", Queue.Starting: null }, "Stop ends that too");
 
+        // Added before the mods were looked through for the first time, which takes some 20 seconds, and started at once.
+        table = new Table(false);
+        (table.Starter.IsReady, table.Starter.Reading) = (false, _ => false);
+        table.Starter.Answer = _ => Passing("Your mods are still being looked through.");
+        Add(table, 0, Solo("a"));
+        table.Ticks();
+        Same(null, table.Queue.Start(), "Start knows it");
+        for (var second = 0; second < 25; second++)
+        {
+            table.Pass(1000);
+            Check(table is { Titles: "a", Queue.Starting: "a" }, $"it is still there after {second + 1} s");
+        }
+        Same("\"a\" waits: Your mods are still being looked through.", string.Join('|', table.Notices), "and says why nothing plays");
+        (table.Starter.IsReady, table.Starter.Answer) = (true, _ => new Refusal("It isn't in your library any more.", Cause.Flaw));
+        table.Pass(3100);
+        Check(table is { Titles: "", Notices.Count: 2 } && table.Notices[1].StartsWith("\"a\" was left out", StringComparison.Ordinal), "once they are known and it isn't among them it goes, by name");
+
         table = new Table();
         Add(table, 0, Solo("a"));
         table.Starter.Answer = _ => Passing("no");
