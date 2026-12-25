@@ -63,6 +63,9 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         queue = [.. animations];
         if (queue.Count == 0)
             return "Nothing here needs a picture.";
+        // Seen now, not after every animation was played and skipped: GPose opens with the camera too close.
+        if (Crop([director.YourIndex()]) == null)
+            return "Move the camera back first: your whole character has to be on the screen, with room around it.";
         (at, Made, playing, looked, since, Message) = (0, 0, false, false, Environment.TickCount64, string.Empty);
         this.trial = trial;
         Shots.Clear();
@@ -198,23 +201,28 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
 
     private unsafe bool YouAreDrawn() => ActorPlayer.Skeleton(player.At(director.YourIndex())) != null;
 
-    /// <summary>The square of the screen around everybody, as parts of it; null when somebody isn't on it whole.</summary>
-    private unsafe (Vector2 From, Vector2 To)? Crop()
+    /// <summary>The square of the screen around everybody who plays, as parts of it; null when somebody isn't on it whole.</summary>
+    private (Vector2 From, Vector2 To)? Crop() => Crop(director.People.Select(person => person.Index));
+
+    private unsafe (Vector2 From, Vector2 To)? Crop(IEnumerable<int> indexes)
     {
         var size = ImGui.GetMainViewport().Size;
         var min = new Vector2(float.MaxValue);
         var max = new Vector2(float.MinValue);
-        foreach (var person in director.People)
+        foreach (var index in indexes)
         {
-            var character = player.At(person.Index);
+            var character = player.At(index);
             if (ActorPlayer.Skeleton(character) == null)
                 return null;
             var drawn = character->GetCharacterBase();
             var pose = drawn->Skeleton->PartialSkeletons[0].GetHavokPose(0);
-            if (pose == null)
+            if (pose == null || pose->Skeleton == null)
                 return null;
-            for (var i = 0; i < pose->ModelPose.Length; i++)
+            for (var i = 0; i < pose->ModelPose.Length && i < pose->Skeleton->Bones.Length; i++)
             {
+                // The body's joints only: where a thrown weapon goes (n_throw) and other points things hang on can be metres away.
+                if (pose->Skeleton->Bones[i].Name.String is not { } name || !name.StartsWith("j_", StringComparison.Ordinal) && !name.StartsWith("iv_", StringComparison.Ordinal))
+                    continue;
                 var bone = pose->ModelPose[i].Translation;
                 Vector3 place = drawn->Skeleton->Transform.Position;
                 Quaternion turn = drawn->Skeleton->Transform.Rotation;
