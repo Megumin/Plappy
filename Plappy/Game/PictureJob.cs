@@ -142,6 +142,14 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
                     Skip("its files couldn't be read");
                 return;
             }
+            // The animation before this one ended a moment ago, and you are drawn again for it: until you are back, nobody can be copied from
+            // you, nor can you play.
+            if (!YouAreDrawn())
+            {
+                if (now - since > StartLimit)
+                    Skip("your character isn't drawn");
+                return;
+            }
             if (director.PlayForPicture(placed, 0, null) is { } why)
             {
                 Skip(why);
@@ -187,6 +195,8 @@ internal sealed class PictureJob(Configuration config, Director director, WireMa
         since = now;
         shot = Shoot(ImGui.GetMainViewport().ID, crop.From, crop.To, pictures.NewName(".png"), cancel.Token);
     }
+
+    private unsafe bool YouAreDrawn() => ActorPlayer.Skeleton(player.At(director.YourIndex())) != null;
 
     /// <summary>The square of the screen around everybody, as parts of it; null when somebody is off it.</summary>
     private unsafe (Vector2 From, Vector2 To)? Crop()

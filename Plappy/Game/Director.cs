@@ -215,7 +215,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         Stop();
         var (you, target) = (YourIndex(), Target());
         if (picks.Any(pick => pick is CastPick.You) && ActorPlayer.Body(player.At(you)) == null)
-            return you < 0 ? "Your character isn't here yet." : "Only adult player characters can take part.";
+            // Not drawn, as for a moment after an animation ends, is not the wrong body.
+            return you < 0 || ActorPlayer.Skeleton(player.At(you)) == null ? "Your character isn't here yet." : "Only adult player characters can take part.";
         if (!picks.OfType<CastPick.Actor>().All(Holds))
             return "Someone you picked has left the scene.";
         // A copy of an earlier target, or of a preset as it was before, makes room for the one asked for now, unless it is picked itself. Nor does
@@ -311,7 +312,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         Stop();
         var you = YourIndex();
         if (ActorPlayer.Body(player.At(you)) is not { } race)
-            return you < 0 ? "Your character isn't here yet." : "Only adult player characters can take part.";
+            // Not drawn, as for a moment after an animation ends, is not the wrong body.
+            return you < 0 || ActorPlayer.Skeleton(player.At(you)) == null ? "Your character isn't here yet." : "Only adult player characters can take part.";
         var mine = Placement.Of(animation.Roles[role]);
         // You first: whoever starts is the one the others line up with.
         var order = Enumerable.Range(0, animation.Roles.Count).OrderBy(i => i != role).ToList();
