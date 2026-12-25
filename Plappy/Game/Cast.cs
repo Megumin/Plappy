@@ -118,6 +118,15 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     });
     private Task dropping = Task.CompletedTask;
     private int lastId;
+    private string? news;
+
+    /// <summary>What became of partners without anyone asking for it, to be told once; null for nothing.</summary>
+    public string? News()
+    {
+        var told = news;
+        news = null;
+        return told;
+    }
 
     /// <summary>Why no partner can be added now, or null.</summary>
     public string? Problem => spawner.Problem;
@@ -293,12 +302,15 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         {
             starts = penumbra.Starts;
             // Without the collection it was given, or whom it is a copy of, a partner would wear nothing of theirs.
-            foreach (var lost in members.Where(member => member.Index >= 0 && (member.Copies || member.Collection != null)).ToArray())
+            var all = members.Where(member => member.Index >= 0 && (member.Copies || member.Collection != null)).ToArray();
+            foreach (var lost in all)
             {
                 Fail(lost, $"{lost.Label} was removed: Penumbra was reloaded.");
                 log.Information(lost.Problem!);
                 Undo(lost);
             }
+            if (all.Length > 0)
+                news = $"{string.Join(" and ", all.Select(lost => lost.Label))} {(all.Length > 1 ? "were" : "was")} removed: Penumbra was reloaded.";
         }
         if (members.Count == 0)
             return;

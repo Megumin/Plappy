@@ -90,6 +90,12 @@ internal sealed class Participant
     public bool Gone { get; set; }
     public bool Changed { get; set; }
 
+    /// <summary>In GPose, the timeline they played before the animation, to go back to after it; 0 before, and for the plain idle.</summary>
+    public ushort Was { get; set; }
+
+    /// <summary>When they were drawn again for the skeleton their mods give (<see cref="Stage.Refresh"/>); 0 when they weren't.</summary>
+    public long Fresh { get; set; }
+
     /// <summary>The files they were last found to need and where, for while their body is away; null before.</summary>
     public Dictionary<string, string>? Wants { get; set; }
 
@@ -181,6 +187,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
     /// <summary>Gets everyone's files on, one step a tick; call until <see cref="Ready"/>.</summary>
     public void Prepare(long now)
     {
+        if (Refresh(now))
+            return;
         foreach (var person in people)
         {
             if (person.Index < 0 || person.Files == null || person.State is Readiness.Ready or Readiness.Failed)
@@ -189,6 +197,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
             {
                 if (ActorPlayer.Body(player.At(person.Index)) == null || ActorPlayer.Skeleton(player.At(person.Index)) == null)
                     continue;
+                Remember(person);
                 // Before the files go on: drawn again, the game goes on with what they were doing, and that may be one of these.
                 if (Problem(person) is { } unsafeNow)
                 {
@@ -228,6 +237,43 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
             else if (now - person.DrawnAt > DrawLimit)
                 (person.State, person.Problem) = (Readiness.Failed, $"{person.Name} never appeared again after the redraw.");
         }
+    }
+
+    /// <summary>
+    /// In GPose a body may be from before Penumbra was reloaded, without the skeleton its mods give it. Such a one is drawn again once, before
+    /// anyone has files on that it could load meanwhile. Whether that is still going on.
+    /// </summary>
+    private bool Refresh(long now)
+    {
+        var waits = false;
+        foreach (var person in people)
+        {
+            if (person.Index < ActorPlayer.FirstGPose || person.Files == null || person.State != Readiness.NoFile || person.Fresh != 0 && person.Gone)
+                continue;
+            var drawn = ActorPlayer.Body(player.At(person.Index)) != null && ActorPlayer.Skeleton(player.At(person.Index)) != null;
+            if (person.Fresh != 0)
+                person.Gone = !drawn || now - person.Fresh > RedrawTime;
+            else if (drawn && people.All(other => other.State == Readiness.NoFile) && Problem(person) == ActorPlayer.NoBones)
+            {
+                Remember(person);
+                person.Fresh = now;
+                penumbra.Redraw(person.Index);
+            }
+            else
+                continue;
+            waits = true;
+        }
+        return waits;
+    }
+
+    /// <summary>
+    /// Notes what a GPose actor plays, before the first redraw: that leaves a copy in the plain idle. What is still due from the animation before
+    /// this one counts.
+    /// </summary>
+    private void Remember(Participant person)
+    {
+        if (person.Was == 0 && person.Index >= ActorPlayer.FirstGPose)
+            person.Was = player.Resuming(person.Index) is not 0 and var due ? due : player.Playing(person.Index);
     }
 
     /// <summary>Whether someone's body plays their clip, or the one leading into it: as itself, or on the ground sit.</summary>
@@ -529,6 +575,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, Cast c
             }
             if (!replaced && person.Changed && person.Address != 0 && objects.GetObjectAddress(person.Last) == person.Address)
                 penumbra.Redraw(person.Last);
+            if (!replaced && person.Was != 0)
+                player.ResumeLater(person.Last, person.Was);
         }
         people.Clear();
 

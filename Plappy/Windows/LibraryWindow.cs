@@ -78,6 +78,13 @@ internal sealed partial class LibraryWindow : ToolWindow
 
     public override void OnOpen() => mods.Recheck();
 
+    /// <summary>Every frame, also while closed: the cast is for one visit to GPose.</summary>
+    public override void PreOpenCheck()
+    {
+        if (picks.Length > 0 && !inGPose())
+            picks = [];
+    }
+
     protected override void DrawContent()
     {
         dialogs.Draw();

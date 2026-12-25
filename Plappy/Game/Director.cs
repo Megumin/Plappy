@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Plugin.Services;
@@ -407,8 +408,18 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 Fail(on.Picks[undrawn] is CastPick.You ? "Your character isn't drawn." : $"{on.Names[undrawn]} isn't drawn.");
             return;
         }
-        if (Begin(on, indexes) is { } problem)
+        var began = Stopwatch.GetTimestamp();
+        var problem = Begin(on, indexes);
+        Slow("Reading the animation's files", began);
+        if (problem != null)
             Fail(problem);
+    }
+
+    /// <summary>Notes a step of a start that took long enough to be seen as a stutter, to tell which one it was.</summary>
+    private void Slow(string what, long since)
+    {
+        if (Stopwatch.GetElapsedTime(since).TotalMilliseconds is > 50 and var took)
+            log.Information($"{what} took {took:0} ms.");
     }
 
     /// <summary>Begins in GPose, with everyone there; why not, or null.</summary>
@@ -559,6 +570,13 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (relayUntil != 0 && now > relayUntil && session == null)
             EndRelay();
         cast.Tick(now);
+        // After what plays, which ends with its own word when it had them in it.
+        if (!Active && cast.News() is { } news)
+        {
+            Say(news, true);
+            Notice?.Invoke(news, true);
+        }
+        player.Resume();
         try
         {
             if (casting != null)
@@ -623,7 +641,9 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (go)
         {
             SitDown(on);
+            var began = Stopwatch.GetTimestamp();
             on.Prepare(now);
+            Slow("Putting the animation's files on", began);
         }
         if (on.People.FirstOrDefault(person => person.State == Readiness.Failed && (person.You || kind != Kind.Shared)) is { } failed)
         {

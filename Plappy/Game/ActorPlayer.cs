@@ -25,6 +25,17 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     private readonly Dictionary<(int Index, float Length), ClipPace> paces = [];
     private readonly Dictionary<(string Path, long Size, long Written), List<ClipFacts>> facts = [];
     private readonly Dictionary<string, (long At, List<ClipFacts> Clips)> recent = [];
+    // GPose actors still to be put back on what they played before an animation.
+    private readonly Dictionary<int, (nint Address, ushort Timeline, long Since, bool Gone, long Back)> resuming = [];
+
+    /// <summary>The first object index of the actors in GPose.</summary>
+    public const int FirstGPose = 200;
+
+    /// <summary>What <see cref="Problem"/> says of a body with fewer bones than a clip moves.</summary>
+    public const string NoBones = "This animation moves bones the character doesn't have. It needs a skeleton mod such as IVCS.";
+
+    // How long an actor that isn't drawn again is given before it is put back, how long one that is has its body back first, and when to give up.
+    private const long ResumeAfter = 700, ResumeSettle = 150, ResumeLimit = 6000;
 
     public Character* At(int index)
     {
@@ -85,7 +96,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
             var clips = Facts(file);
             return clips.Count == 0 ? "The animation file is empty."
                 : clips.All(clip => clip.Bones <= size.Bones && clip.Floats <= size.Floats) ? null
-                : "This animation moves bones the character doesn't have. It needs a skeleton mod such as IVCS.";
+                : NoBones;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -216,6 +227,44 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, IPluginLog log)
     /// Drops the hold at an index where someone else is by now, and writes nothing to them: they may have the same address as the one who was held.
     /// </summary>
     public void Forget(int index) => held.Remove(index);
+
+    /// <summary>
+    /// Has a GPose actor play again what it played before an animation, mostly its idle pose, once it is drawn again and stands in the plain
+    /// idle: a redraw leaves a copy there, and unlike a player in the world nothing puts it back (<see cref="Resume"/>).
+    /// </summary>
+    public void ResumeLater(int index, ushort timeline)
+    {
+        var character = At(index);
+        if (index >= FirstGPose && character != null && timeline is not (0 or Idle))
+            resuming[index] = ((nint)character, timeline, Environment.TickCount64, false, 0);
+    }
+
+    /// <summary>What the actor is still to be put back on, which the next animation keeps for after itself; 0 for nothing.</summary>
+    public ushort Resuming(int index) => resuming.Remove(index, out var waits) && (nint)At(index) == waits.Address ? waits.Timeline : (ushort)0;
+
+    /// <summary>Every tick: puts back those who are drawn again by now. Someone who plays something else by then is left alone.</summary>
+    public void Resume()
+    {
+        if (resuming.Count == 0)
+            return;
+        var now = Environment.TickCount64;
+        foreach (var (index, waits) in resuming.ToArray())
+        {
+            var character = At(index);
+            if (character == null || (nint)character != waits.Address || now - waits.Since > ResumeLimit || held.ContainsKey(index))
+                resuming.Remove(index);
+            else if (Skeleton(character) == null)
+                resuming[index] = waits with { Gone = true, Back = 0 };
+            else if (waits.Gone && waits.Back == 0)
+                resuming[index] = waits with { Back = now };
+            else if (waits.Gone ? now - waits.Back >= ResumeSettle : now - waits.Since >= ResumeAfter)
+            {
+                resuming.Remove(index);
+                if (character->Mode == CharacterModes.Normal && character->Timeline.BaseOverride == 0 && Playing(index) is 0 or Idle)
+                    character->Timeline.TimelineSequencer.PlayTimeline(waits.Timeline);
+            }
+        }
+    }
 
     public void ReleaseAll()
     {
