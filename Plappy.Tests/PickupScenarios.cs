@@ -81,6 +81,10 @@ internal static class PickupScenarios
         // The same motion on several emotes: what tells the files apart is what is in them.
         var amazon = Named("[C]Amazon Pose 1(MaleXFemale)", $"{Pap("emote/loop_emot11", "m.pap")}, {Pap("emote/loop_emot08", "f1.pap", "c0201")}, {Pap("emote/dance03", "f2.pap", "c0201")}");
         Same("Female=dance03(dance03,loop_emot08) + Male=loop_emot11", Said(RoleGuess.Find(amazon, Two, file => file[..1])), "one motion on two emotes is one role");
+        var idle = Named("[L] Boob Massage Idle", "", Group("Standing idle", Option("1", Pap("emote/pose01_loop", "i1.pap")), Option("2", Pap("emote/pose02_loop", "i2.pap")),
+            Option("3", Pap("emote/pose03_loop", "i3.pap")), Option("4", Pap("emote/pose04_loop", "i4.pap"))));
+        var one = RoleGuess.Find(idle, Two, file => Path.GetFileName(file)[..1]).Single();
+        Check(one is { Paired: false, Roles: [{ KeyByHand: false, Variants.Count: 4 }] }, "one motion on every slot is one person's, also in a folder for two");
         var same = RoleGuess.Find(Named("[I] Cuddle", $"{Pap("emote/loop_emot07", "a.pap")}, {Pap("emote/loop_emot08", "b.pap")}, {Pap("emote/loop_emot09", "c.pap")}"), Two).Single();
         Check(same.Roles.Count == 2 && same.Roles.TrueForAll(role => role is { KeyByHand: true, Variants.Count: 3 }) && same.Roles[0].Key != same.Roles[1].Key, "three emotes for two, nobody knows whose: each may take any, and starts with another");
     }

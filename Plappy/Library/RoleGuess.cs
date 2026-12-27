@@ -89,6 +89,13 @@ internal static partial class RoleGuess
         var paired = hint?.Paired ?? (PairedName().IsMatch(mod.Name) ||
                      parts.Any(part => part.Group is { } group && (RoleWord().IsMatch(part.Option.Name) && part.Option.Name.Length < 60 || RoleGroup().IsMatch(group.Name))));
         var people = hint?.People ?? 0;
+        // One motion on several emotes, with no word of who does what, is one person's to do on any of them, whatever the folder says.
+        if (all.Count > 1 && content != null && Labels(parts).Count == 0 && OneMotion(parts, all, content))
+        {
+            var role = Role(mod, AnimPaths.Label(all[0]), all[0]);
+            role.Variants = all;
+            return [Make(mod, null, string.Join('|', all), [role])];
+        }
         var found = !paired ? [] : all.Count > 1 ? Several(mod, parts, all, people, content)
             : SameKey(mod, parts, all[0]) is { Count: > 0 } roles ? roles : people > 2 ? [] : TwoClips(mod, parts, all[0], content);
         // Every emote that is in none of them, which is all when nothing says who does what, on its own, to be put together by hand. One the mod
@@ -491,6 +498,20 @@ internal static partial class RoleGuess
         return [.. told.Select((name, i) => Once(name.Name, other => other.Name) ? name.Name : Once(name.Longer, other => other.Longer) ? name.Longer : $"Role {i + 1}")];
 
         bool Once(string name, Func<(string Name, string Longer), string> of) => name.Length > 0 && told.Count(other => of(other) == name) == 1;
+    }
+
+    /// <summary>Whether every emote plays a motion that another of them plays too, all linked.</summary>
+    private static bool OneMotion(List<Part> parts, List<string> all, Func<string, string?> content)
+    {
+        var known = new HashSet<string>();
+        foreach (var key in all)
+        {
+            var motions = Clips(parts, key).Select(clip => content(clip.Local) ?? clip.Local).ToList();
+            if (known.Count > 0 && !known.Overlaps(motions) || motions.Count == 0)
+                return false;
+            known.UnionWith(motions);
+        }
+        return true;
     }
 
     /// <summary>
