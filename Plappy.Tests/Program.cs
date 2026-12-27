@@ -33,6 +33,7 @@ Support.Run(LibraryScenarios.RoleVersions);
 Support.Run(LibraryScenarios.TwoMods);
 Support.Run(LibraryScenarios.Solo);
 Support.Run(PickupScenarios.Folders);
+Support.Run(PickupScenarios.SoloWords);
 Support.Run(PickupScenarios.OneEmote);
 Support.Run(PickupScenarios.EmotesPerPerson);
 Support.Run(PickupScenarios.Packs);

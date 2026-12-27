@@ -46,6 +46,15 @@ internal static class PickupScenarios
         Check(RoleGuess.Find(dad).TrueForAll(animation => !animation.Paired), "and without the folder no pair");
     }
 
+    public static void SoloWords()
+    {
+        string Start(string key) => Pap(key, "a.pap");
+        Check(RoleGuess.Find(Named("Blood Pop", "", Group("Dance", Option("Hands Behind Back", Start("emote/dance16"))), Group("Step", Option("Hands Behind Back", Start("emote/dance_male"))))).TrueForAll(animation => !animation.Paired), "where a hand is names no partner");
+        Check(RoleGuess.Find(Named("Fussy", "", Group("Hair Fuss Position A", Option("Ears On", Start("emote/pose02_loop"))))) is [{ Paired: false }], "one role and no word of another is no half");
+        Check(RoleGuess.Find(Named("Curious Princess", Start("emote/pose06_loop"))) is [{ Paired: false }], "a princess alone");
+        Check(RoleGuess.Find(Named("Throat", "", Group("Giver", Option("On", Start("emote/j_pose01_loop"))), Group("Receiver", Option("On", Start("emote/j_pose02_loop"))))) is [{ Paired: true, Roles.Count: 2 }], "a group for each of two is a pair");
+    }
+
     public static void OneEmote()
     {
         var mod = Named("[B] Couple Cuddle", $"{Pap("emote/pose06_loop", "m.pap")}, {Pap("emote/pose06_loop", "m.pap", "c0701")}, {Pap("emote/pose06_loop", "f.pap", "c0201")}, {Pap("emote/pose06_loop", "f.pap", "c0801")}");

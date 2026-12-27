@@ -14,7 +14,7 @@ internal static partial class RoleGuess
 
     // Names a partner animation has and a solo dance or idle doesn't, for mods in no folder that says so.
     [GeneratedRegex(@"\b(kiss\w*|smooch\w*|hug\w*|embrac\w*|cuddl\w*|snuggl\w*|spoon\w*|couple\w*|partner\w*|duo|pair\w*|threesome|foursome|orgy|2p|3p|4p|ff?m|mm?f|fxf|mxf|fxm|mxm|" +
-        @"lap\s?(pillow|cat|dog|sit|dance|sex)|lapcat|carry|piggyback|princess|sex|fuck\w*|doggy\w*|missionary|cowgirl|blowjob|handjob|bj|breeding|mating|riding|69|sandwich|" +
+        @"lap\s?(pillow|cat|dog|sit|dance|sex)|lapcat|carry|piggyback|princess (carry|hold)|sex|fuck\w*|doggy\w*|missionary|cowgirl|blowjob|handjob|bj|breeding|mating|riding|69|sandwich|" +
         @"high\s?five|holding hands|hand\s?hold\w*|slow\s?dance|waltz|massage|spank\w*|slam|plap\w*|(thigh|foot|boob|tit)\s?job|boob\w*\scuddles|spit\s?roast|gang\s?bang|(3|three)some|scissoring|tribbing|face\s?sitting|making out|paizuri|giver|recei?ver|recie?ver|" +
         @"(female|male|futa)\s?(x|on)\s?(female|male|futa)|[fm]x[fm]x[fm])\b", RegexOptions.IgnoreCase)]
     private static partial Regex PairedName();
@@ -23,6 +23,10 @@ internal static partial class RoleGuess
         @"big spoon|little spoon|held person|standing person|partner|actor|person|player)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RoleWord();
 
+    // In an option's name these are mostly where a limb is ("Hands Behind Back"), which says nothing about a partner.
+    [GeneratedRegex(@"^(front|back|left|right|center|centre)$", RegexOptions.IgnoreCase)]
+    private static partial Regex PlaceWord();
+
     // "Head Position" is a pose's detail.
     [GeneratedRegex(@"\b(i want to be|i am|i'm|role|which one|who are you|(?<!\b(head|hands?|arms?|legs?|ears?|eyes?|tail|hair|body)\s+)position|actor|partner number)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RoleGroup();
@@ -30,6 +34,9 @@ internal static partial class RoleGuess
     // "Actors: F / M" picks a role, but some authors name a solo mod's only group that way too: not enough to make one a partner animation.
     [GeneratedRegex(@"\b(roles|positions|actors|partners)\b", RegexOptions.IgnoreCase)]
     private static partial Regex RolesGroup();
+
+    [GeneratedRegex(@"\b(actors?|roles|partners)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ActorGroup();
 
     // An option that is only a body's sex ("F", "M (no sounds)"): one per role when the mod has a single emote.
     [GeneratedRegex(@"^(f|m|fem|female|male|masc|woman|man|girl|boy)$")]
@@ -67,6 +74,8 @@ internal static partial class RoleGuess
     [GeneratedRegex(@"\b(?:(?:(?:no|without|with|w o|w) ?)?(?:sounds?|sfx|audio|voices?|va|moans?|noises?)(?: (?:on|off|muted|disabled))?|silent|silenced|soundless|muted?)\b(?<number> \d+$)?")]
     private static partial Regex SoundWord();
 
+    private static bool NamesRole(string option) => option.Length < 60 && RoleWord().Matches(option).Any(word => !PlaceWord().IsMatch(word.Value));
+
     public static bool IsOff(string option) => option.Length == 0 || OffName().IsMatch(option);
 
     /// <summary>One set of files in the mod and the emotes it holds.</summary>
@@ -87,7 +96,9 @@ internal static partial class RoleGuess
             return [];
 
         var paired = hint?.Paired ?? (PairedName().IsMatch(mod.Name) ||
-                     parts.Any(part => part.Group is { } group && (RoleWord().IsMatch(part.Option.Name) && part.Option.Name.Length < 60 || RoleGroup().IsMatch(group.Name))));
+                     parts.Any(part => part.Group is { } group && (NamesRole(part.Option.Name) || RoleGroup().Matches(group.Name).Any(word => word.Index == 0 || !word.Value.Equals("position", StringComparison.OrdinalIgnoreCase)))) ||
+                     // A group for each role: "Giver", "Receiver".
+                     parts.Select(part => part.Group?.Name).OfType<string>().Distinct().Count(NamesRole) > 1);
         var people = hint?.People ?? 0;
         // One motion on several emotes, with no word of who does what, is one person's to do on any of them, whatever the folder says.
         if (all.Count > 1 && content != null && Labels(parts).Count == 0 && OneMotion(parts, all, content))
@@ -103,9 +114,11 @@ internal static partial class RoleGuess
         var whole = parts.SelectMany(part => part.Option.Files.Keys).Select(AnimPaths.Parse).OfType<PapPath>().Where(pap => AnimPaths.PlaysOn(pap.Key)).Select(pap => AnimPaths.Family(pap.Key)).ToHashSet();
         var covered = found.SelectMany(animation => animation.Roles).SelectMany(role => role.Variants.Append(role.Key)).ToHashSet();
         found = [.. found, .. all.Where(key => whole.Contains(key) && !covered.Contains(key)).Select(key => Alone(mod, parts, key, all.Count > 1))];
+        // A mod with no role but one is only half of a pair when more than a word in its options says so: an idle has "Position A" too.
+        var half = hint != null || PairedName().IsMatch(mod.Name) || SideWord().IsMatch(mod.Name) || mod.Groups.Any(group => ActorGroup().IsMatch(group.Name));
         foreach (var animation in found)
             // One that is left over beside whole ones isn't half of a pair.
-            animation.Paired = paired && (animation.Roles.Count > 1 || found.TrueForAll(other => other.Roles.Count == 1));
+            animation.Paired = paired && (animation.Roles.Count > 1 || half && found.TrueForAll(other => other.Roles.Count == 1));
         return found;
 
         static Part Of(ModGroup? group, ModOption option)
