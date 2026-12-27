@@ -6,15 +6,11 @@ using LinkUi;
 namespace Plappy.Windows.Fancy;
 
 /// <summary>
-/// What a tile of the library is made of: the card, the pattern behind a preview, the fade under the title, and the frame. There are many of
+/// What a tile of the library is made of: the card, the light behind a preview, the fade under the title, and the frame. There are many of
 /// them on screen, so little is drawn for one at rest.
 /// </summary>
 internal static class Tile
 {
-    // In parts of the side, with how each is turned. The middle is left free for what stands there.
-    private static readonly (float X, float Y, float Turn)[] Pattern =
-        [(.13f, .15f, -.35f), (.47f, .09f, .2f), (.85f, .19f, .4f), (.08f, .52f, .25f), (.92f, .55f, -.3f), (.20f, .86f, .3f), (.56f, .92f, -.2f), (.87f, .87f, .15f)];
-
     public static float Rounding => 11 * Theme.Current.Metrics.Scale;
 
     /// <summary>The colour the card has below its preview, where the title is.</summary>
@@ -28,22 +24,13 @@ internal static class Tile
         draw.AddRectFilled(min, max, ImGui.GetColorU32(Foot), Rounding);
     }
 
-    /// <summary>Behind a preview that isn't a picture: a soft light from above and a few faint hearts.</summary>
-    public static void Backdrop(ImDrawListPtr draw, Vector2 at, float side, ImDrawFlags corners)
-    {
+    /// <summary>Behind a preview that isn't a picture: a soft light from above.</summary>
+    public static void Backdrop(ImDrawListPtr draw, Vector2 at, float side, ImDrawFlags corners) =>
         Paint.GradientRect(draw, at, at + new Vector2(side), Paint.Mix(Foot, Paint.Pink, .13f), Foot, Rounding, down: true, corners);
-        var colour = Paint.Fade(Paint.Mix(Paint.Pink, Paint.Violet, .5f), .10f);
-        foreach (var (x, y, turn) in Pattern)
-            Hearts.Draw(draw, at + new Vector2(x, y) * side, .085f * side, colour, turn);
-    }
 
-    /// <summary>In place of a preview there isn't (yet): a heart with an icon that says why.</summary>
-    public static void StandIn(ImDrawListPtr draw, Vector2 at, float side, FontAwesomeIcon icon)
-    {
-        var centre = at + new Vector2(.5f, .47f) * side;
-        Hearts.Draw(draw, centre, .42f * side, Paint.Fade(Paint.Mix(Paint.Pink, Paint.Violet, .45f), .30f));
-        Paint.Icon(draw, icon, centre - new Vector2(0, .02f * side), new Vector4(1, 1, 1, .7f));
-    }
+    /// <summary>In place of a preview there isn't (yet): an icon that says why.</summary>
+    public static void StandIn(ImDrawListPtr draw, Vector2 at, float side, FontAwesomeIcon icon) =>
+        Paint.Icon(draw, icon, at + new Vector2(.5f, .45f) * side, new Vector4(1, 1, 1, .7f));
 
     /// <summary>Over the lower part of a picture, so the title can be read on any.</summary>
     public static void Fade(ImDrawListPtr draw, Vector2 at, float side) =>
