@@ -56,6 +56,10 @@ internal sealed unsafe partial class Director
         return whom < 0 || whom == you ? (-1, 0) : (whom, objects.GetObjectAddress(whom));
     }
 
+    /// <summary>Whether everyone a request is for is still there. Whoever gets their place in the game later is someone else.</summary>
+    public bool StillThere(PlayRequest request) => request.Picks?.OfType<CastPick.Actor>().All(Holds) != false &&
+        (request.Target is not { Index: >= 0 } whom || objects.GetObjectAddress(whom.Index) == whom.Address);
+
     /// <summary>Why nothing can begin just now, whatever it is; null when it can.</summary>
     public string? Unable => !penumbra.Ready ? "Penumbra isn't running." : client.IsGPosing ? null : Blocked();
 

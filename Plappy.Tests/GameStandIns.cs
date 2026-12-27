@@ -1,3 +1,4 @@
+using Plappy.Library;
 using Plappy.Sync;
 
 namespace Plappy.Game;
@@ -108,6 +109,7 @@ internal sealed class Director
     public bool Watching { get; set; }
     public bool InGPose { get; set; }
     public bool Aside { get; set; }
+    public bool OnlyHere { get; set; }
     public bool QueueHidden { get; set; }
     public string Self { get; set; } = string.Empty;
     public (string Session, int Changes) QueueStamp { get; set; }
@@ -119,6 +121,11 @@ internal sealed class Director
     public void TellQueue(IReadOnlyList<QueueEntry> own) => Told = own;
 
     public (int Index, nint Address) WhoIsCopied() => Target;
+
+    /// <summary>Someone who has left.</summary>
+    public CastPick.Actor? LeftActor { get; set; }
+
+    public bool StillThere(PlayRequest request) => LeftActor == null || request.Picks?.Contains(LeftActor) != true;
 
     /// <summary>The DPS the user took into their own hands.</summary>
     public List<(int, int, int)> Left { get; } = [];
@@ -166,7 +173,7 @@ internal sealed class Starter(Director director)
     public Func<PlayRequest, bool> Reading { get; set; } = _ => true;
     public bool IsReady { get; set; } = true;
 
-    public bool Here(PlayRequest request) => request.Picks != null == director.InGPose;
+    public bool Here(PlayRequest request) => request.Posed == director.InGPose;
 
     public string? Waits(PlayRequest request) => Here(request) ? null : director.InGPose ? "Leave GPose first." : "Enter GPose first.";
 

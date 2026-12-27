@@ -272,7 +272,7 @@ internal sealed class PlayingView
                 did.Who = i;
             // By the name without the role before it.
             if (ImGui.IsItemHovered())
-                Ui.Tooltip(i == state.Movable.Count - 1 ? "Moves everyone together." : $"Moves only {state.Movable[i][(state.Movable[i].LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.");
+                Ui.Tooltip(state.Movable[i] is "Both" or "Everyone" ? "Moves everyone together." : $"Moves only {state.Movable[i][(state.Movable[i].LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.");
             ImGui.PopID();
         }
 

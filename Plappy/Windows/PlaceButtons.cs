@@ -18,7 +18,11 @@ internal enum PlaceAction
 /// What can be done with the place someone was moved to. <paramref name="Group"/>: everyone's in GPose, rather than yours. <paramref name="Playing"/>:
 /// whether anything plays.
 /// </summary>
-internal readonly record struct PlaceState(bool Group, bool CanSave, bool HasSaved, bool Playing);
+internal readonly record struct PlaceState(bool Group, bool CanSave, bool HasSaved, bool Playing)
+{
+    /// <summary>Whether it is you who is moved, with Simple Heels.</summary>
+    public bool MovesBack { get; init; }
+}
 
 /// <summary>The buttons that keep and forget places: with their names in the position window, as icons in the playing view.</summary>
 internal static class PlaceButtons
@@ -30,7 +34,7 @@ internal static class PlaceButtons
         if (Chip.Draw(save, save, true, state.CanSave, icon: FontAwesomeIcon.Save))
             action = PlaceAction.Save;
         Ui.Tooltip(SaveTip(state));
-        if (!state.Group)
+        if (state.MovesBack)
         {
             if (Chip.Draw("Move back", "Move back", false, icon: FontAwesomeIcon.Undo))
                 action = PlaceAction.MoveBack;
@@ -48,7 +52,7 @@ internal static class PlaceButtons
     }
 
     /// <summary>How many <see cref="DrawIcons"/> draws.</summary>
-    public static int Icons(PlaceState state) => state.Group ? 2 : 3;
+    public static int Icons(PlaceState state) => state.MovesBack ? 3 : 2;
 
     /// <summary>One below the other, each of a size, with a gap below each.</summary>
     public static PlaceAction DrawIcons(PlaceState state, Vector2 size, float gap)
@@ -57,7 +61,7 @@ internal static class PlaceButtons
         var at = ImGui.GetCursorScreenPos();
         if (Button("##save", FontAwesomeIcon.Save, state.CanSave, SaveTip(state)))
             action = PlaceAction.Save;
-        if (!state.Group && Button("##back", FontAwesomeIcon.Undo, true, "Back to where you were before you moved yourself. A saved position is kept."))
+        if (state.MovesBack && Button("##back", FontAwesomeIcon.Undo, true, "Back to where you were before you moved yourself. A saved position is kept."))
             action = PlaceAction.MoveBack;
         if (Button("##forget", FontAwesomeIcon.Trash, state.HasSaved, !state.HasSaved ? "Nothing is saved with this animation."
                 : state.Group ? "Forgets the saved places." : "Forgets the saved position. The next time, you are not moved."))
@@ -75,7 +79,7 @@ internal static class PlaceButtons
     }
 
     private static string SaveTip(PlaceState state) => state.Group
-        ? state.CanSave ? "Keeps where everyone stands now with this animation in GPose." : "For an animation of your library with more than one role."
+        ? state.CanSave ? "Keeps where everyone stands now with this animation." : "For an animation of your library with more than one role."
         : state.CanSave ? "Keeps where you are with this animation. Every time you play this role, you are put there again."
         : state.Playing ? "It hasn't started yet, or isn't in your library." : "Play an animation from the library first.";
 }

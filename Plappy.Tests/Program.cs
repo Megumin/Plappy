@@ -138,6 +138,7 @@ Support.Run(PlayQueueScenarios.Renamed);
 Support.Run(PlayQueueScenarios.Asked);
 Support.Run(SlappyPanelScenarios.Outside);
 Support.Run(SlappyPanelScenarios.Posed);
+Support.Run(SlappyPanelScenarios.WithPartners);
 Support.Run(SlappyPanelScenarios.Refused);
 Support.Run(SlappyPanelScenarios.Seldom);
 Support.Run(PlaylistScenarios.Kept);

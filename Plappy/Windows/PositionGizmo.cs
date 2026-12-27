@@ -6,8 +6,8 @@ using Plappy.Game;
 namespace Plappy.Windows;
 
 /// <summary>
-/// Arrows, planes and a ring on your own character, which move and turn them with Simple Heels; in GPose on one of the animation's people, who
-/// is moved as a posing plugin would.
+/// Arrows, planes and a ring on your own character, which move and turn them with Simple Heels; in GPose on one of the animation's people, and
+/// outside it on a partner Plappy added, who are moved as a posing plugin would.
 /// </summary>
 internal sealed class PositionGizmo(Director director)
 {
@@ -21,7 +21,7 @@ internal sealed class PositionGizmo(Director director)
     // Where the drag has it: ImGuizmo goes on from its own last matrix, not from the character, who follows a frame later.
     private Matrix4x4? held;
 
-    /// <summary>In GPose, which of the animation's people it is on.</summary>
+    /// <summary>Whom of <see cref="Director.MoveNames"/> it is on.</summary>
     public int Who { get; set; }
 
     public void Draw()

@@ -434,7 +434,9 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
         // Whoever joins in goes last, by where the others are in this frame.
         foreach (var person in people.OrderBy(person => player.Joins(person.Index)))
         {
-            if (!force && (person.Index < 0 || person.State != Readiness.Ready || person.Detour != null))
+            // A partner of the cast's has no emote of their own on the way, in GPose nobody has.
+            var forced = force || person.Cast != null;
+            if (!forced && (person.Index < 0 || person.State != Readiness.Ready || person.Detour != null))
                 person.Once.Away(now);
             if (person.Index < 0 || person.State != Readiness.Ready || person.Files is not { } files || book.Timeline(person.Key) is not { } timeline)
                 continue;
@@ -456,7 +458,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
             if (person.Detour != null)
                 continue;
             // Held from here already, there is no emote of their own to wait for.
-            var ours = force || player.Holds(person.Index);
+            var ours = forced || player.Holds(person.Index);
             var (begin, keep) = (!on && (ours || now - person.OffSince > OwnTime), on);
             if (!timeline.Loops)
             {

@@ -85,8 +85,8 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
             return "The playlist is full.";
         if (request is { CopiesTarget: true, Target: null })
             request = request with { Target = director.WhoIsCopied() };
-        if (request.InScene && !director.InGPose)
-            return "Enter GPose first.";
+        if (request.InScene && request.Posed != director.InGPose)
+            return request.Posed ? "Enter GPose first." : "Leave GPose first.";
         string id;
         do id = Random.Shared.Next(0x10000).ToString("x4", CultureInfo.InvariantCulture);
         while (all.Exists(queued => queued.Entry.Id == id) || begun?.Entry.Id == id);
@@ -230,13 +230,21 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
         Look(true);
     }
 
-    /// <summary>With GPose over, whoever an entry was for there is gone.</summary>
+    /// <summary>
+    /// With GPose over, whoever an entry was for there is gone. So are the partners from outside it once it begins, and anyone who leaves: looked
+    /// at all the time, since the game gives their place to someone else.
+    /// </summary>
     private void LeaveScene()
     {
-        if (director.InGPose || own.RemoveAll(one => one.Request.InScene) is not (> 0 and var gone))
+        if (own.RemoveAll(one => one.Request.InScene && one.Request.Posed == director.InGPose && !director.StillThere(one.Request)) is > 0 and var left)
+        {
+            Tell(left == 1 ? "An entry was taken out of the playlist: someone it was for has left." : $"{left} entries were taken out of the playlist: someone they were for has left.", false);
+            Look(true);
+        }
+        if (own.RemoveAll(one => one.Request.InScene && one.Request.Posed != director.InGPose) is not (> 0 and var gone))
             return;
-        Tell(gone == 1 ? "An entry was taken out of the playlist: it was for someone in GPose, which has ended."
-            : $"{gone} entries were taken out of the playlist: they were for people in GPose, which has ended.", false);
+        var (one, several) = director.InGPose ? ("someone outside GPose", "people outside GPose") : ("someone in GPose, which has ended", "people in GPose, which has ended");
+        Tell(gone == 1 ? $"An entry was taken out of the playlist: it was for {one}." : $"{gone} entries were taken out of the playlist: they were for {several}.", false);
         Look(true);
     }
 

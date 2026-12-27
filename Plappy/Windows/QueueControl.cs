@@ -99,10 +99,10 @@ internal sealed class QueueControl
     }
 
     /// <summary>
-    /// Adds a saved playlist's entries for the user and <paramref name="partners"/>, or in GPose for <paramref name="cast"/>, each in the order
-    /// of the rows. What couldn't be added and why, or null.
+    /// Adds a saved playlist's entries for the user and <paramref name="partners"/>, or for <paramref name="cast"/>, each in the order of the
+    /// rows. <paramref name="world"/>: that cast is outside GPose. What couldn't be added and why, or null.
     /// </summary>
-    public string? Load(Playlist list, IReadOnlyList<string> partners, IReadOnlyList<CastPick>? cast)
+    public string? Load(Playlist list, IReadOnlyList<string> partners, IReadOnlyList<CastPick>? cast, bool world = false)
     {
         var (gone, changed, posed, need, skipped) = (false, false, false, 0, 0);
         string? refused = null;
@@ -117,7 +117,7 @@ internal sealed class QueueControl
                 posed = true;
             else if (SavedRequests.Load(entry, partners, cast) is not { } request)
                 need = Math.Max(need, SavedRequests.Needs(entry));
-            else if (Add(request, animation.Name, entry.Wait) is { } problem)
+            else if (Add(request with { World = world && request.Picks != null }, animation.Name, entry.Wait) is { } problem)
                 refused = problem.TrimEnd('.');
             else
                 skipped--;

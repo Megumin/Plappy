@@ -102,12 +102,11 @@ internal sealed partial class LibraryWindow : ToolWindow
 
     public override void OnOpen() => mods.Recheck();
 
-    /// <summary>Every frame, also while closed: the cast is for one visit to GPose, and what plays decides which window is open.</summary>
+    /// <summary>Every frame, also while closed: the picks are for one visit to GPose, and what plays decides which window is open.</summary>
     public override void PreOpenCheck()
     {
         playing.Frame();
-        if (picks.Length > 0 && !inGPose())
-            picks = [];
+        DropPicks();
     }
 
     protected override void DrawContent()
@@ -320,8 +319,10 @@ internal sealed partial class LibraryWindow : ToolWindow
                 ? "Take a picture of every animation shown that has none"
                 : "Take preview pictures: enter GPose first and point the camera at your character", inGPose() && !job.Running && !director.Active))
             note = job.Start(shown.Where(each => each.Roles.Count > 1 && library.Note(each.Id)?.Picture == null).Select(each => each.Id)) ?? string.Empty;
-        if (Tool("move", FontAwesomeIcon.ArrowsAlt, "Move your character"))
+        if (Tool("move", FontAwesomeIcon.ArrowsAlt, "Move your character or a partner Plappy added"))
             position.Toggle();
+        if (Tool("partners", FontAwesomeIcon.UserPlus, inGPose() ? "In GPose, partners are added with the animation you play" : "Partners on your screen: add someone only you see", !inGPose()))
+            ImGui.OpenPopup("##partners");
         if (Tool("playlists", FontAwesomeIcon.List, "Playlists"))
         {
             queue.Take();
@@ -334,6 +335,7 @@ internal sealed partial class LibraryWindow : ToolWindow
         SearchPill.Draw("##plappy-search", ref search, searchHint);
         SwitchForSearch(before);
         DrawPlaylists();
+        DrawPartnersPopup();
         if (note.Length > 0)
             Notice.Draw(Severity.Warning, note);
         else if (!job.Running && job.Message.Length > 0)

@@ -67,7 +67,7 @@ public sealed class Plugin : IDalamudPlugin
         player = new ActorPlayer(objects, slappy, timelines, log);
         var presets = new PresetBook(Path.Combine(folder, "partner-presets.json"), Path.Combine(folder, "..", "InstantEdit", "partner-presets.json"));
         var sizes = new SizesLink(pi, log);
-        cast = new Cast(config, presets, new PartnerSpawner(client, interop, log), penumbra, mods, glamourer, sizes, player, objects, client, log);
+        cast = new Cast(config, presets, new PartnerSpawner(client, conditions, interop, log), penumbra, mods, glamourer, sizes, player, objects, client, log);
         director = new Director(config, store, book, penumbra, mods, slappy, heels, cast, player, new GroundSit(book, penumbra, data, log), new MoveKeys(gamepad), objects, client, conditions, targets, log);
         wires = new WireMaker(Path.Combine(folder, "wireframes"), director, penumbra, mods, data, player, log);
         pictures = new Pictures(Path.Combine(folder, "pictures"), textures);

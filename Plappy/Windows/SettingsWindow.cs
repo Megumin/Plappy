@@ -47,7 +47,7 @@ internal sealed class SettingsWindow : ToolWindow
         using (Card.Open("Previews", FontAwesomeIcon.Image))
             DrawPreviews();
         ImGui.Spacing();
-        using (Card.Open("Partner in GPose", FontAwesomeIcon.Camera))
+        using (Card.Open("Partners Plappy adds", FontAwesomeIcon.UserPlus))
             DrawPartner();
         ImGui.Spacing();
         presets.Draw();

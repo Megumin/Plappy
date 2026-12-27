@@ -17,7 +17,8 @@ internal static class Changelog
         [
             Highlight("In GPose, pick who plays each role: you, anyone in the scene, or a partner Plappy adds. You don't have to take a role yourself."),
             Highlight("New partners in GPose: a copy of you or your target, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Set up presets in the settings. Presets from Instant Edit are listed too."),
-            Highlight("Partners stay in GPose when an animation ends, and the next one uses them again. Remove them in the Partners list under Play here, or leave GPose."),
+            Highlight("In GPose, partners stay when an animation ends, and the next one uses them again. Remove them in the list under Play here, or leave GPose. Outside GPose they leave with the animation, unless you added them with the add-partner button."),
+            Highlight("Partners outside GPose too: pick On my screen in the roles, or the add-partner button above the tiles, and play any animation with someone only you see. Bring them over, move them with the Move button, and remove them when you're done."),
             Highlight("A new look: animation tiles as cards that light up under the mouse, a heart on the one that plays, a softer sidebar and search, and the details in cards."),
             Highlight("While an animation plays, a small control panel takes the library's place: stop, speed, and a pad, a lever and a dial to move and turn people. It keeps its own spot on screen, and the library comes back when the animation ends."),
             Highlight("A playlist: queue animations with a timer each, and the next one starts as the running animation loops, not in the middle. Everyone taking part can add to it. Build one with nothing playing too, and save playlists to use again."),

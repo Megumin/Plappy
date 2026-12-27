@@ -82,14 +82,14 @@ internal sealed unsafe class BridgeTools : IDisposable
               "search": { "type": "string", "description": "Part of the name; case doesn't matter." },
               "limit": { "type": "integer", "description": "The most to list. Default 20." } } } },
           { "name": "plappy_gpose",
-            "description": "Plays animations and handles partners in GPose. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by. speed has the animation that plays go at speed times its own: returns problem (null when it was set) and state, whose playing has speed, slowest (the slowest it can go: 1 for an emote that plays once, together with others or while speedOn is clips), speedProblem, speedNote (what to know about the speeds there are), pacedElsewhere (another plugin sets a clip's speed), elapsed (seconds by the animation's own time) and loops (goes up each time the animation begins again; a loop is only watched while the playlist has an entry).",
-            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own", "move", "speed"] },
+            "description": "Plays animations and handles partners, in GPose or outside it with you and partners only this client has (actor picks are then Plappy's own partners only). bring puts a partner in front of you outside GPose and returns state. state (default) returns what plappy_state does. play plays an animation as the Play here button does, without DPS: returns problem (null when it began; partners are still added and may fail later, see state) and state. stop ends what plays and returns state. add adds a partner: returns problem and partner, who is Ready some frames later. remove removes one partner and remove_all every one: both return state. own gives a partner a collection only they have, without redrawing them: returns collection (null when that didn't work). move moves one person of the animation that plays as the position window's gizmo does, by x, y, z (metres, world axes) and turn (radians) from where they are drawn: returns problem (null when moved) and state; person 0 is the one the others stand by. Outside GPose, person counts the ready partners in the order of state's partners instead, then you when Simple Heels can move you. speed has the animation that plays go at speed times its own: returns problem (null when it was set) and state, whose playing has speed, slowest (the slowest it can go: 1 for an emote that plays once, together with others or while speedOn is clips), speedProblem, speedNote (what to know about the speeds there are), pacedElsewhere (another plugin sets a clip's speed), elapsed (seconds by the animation's own time) and loops (goes up each time the animation begins again; a loop is only watched while the playlist has an entry).",
+            "writes": { "action": ["play", "stop", "add", "remove", "remove_all", "own", "bring", "move", "speed"] },
             "inputSchema": { "type": "object", "properties": {
-              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own", "move", "speed"], "description": "Default state." },
+              "action": { "type": "string", "enum": ["state", "play", "stop", "add", "remove", "remove_all", "own", "bring", "move", "speed"], "description": "Default state." },
               "speed": { "type": "number", "description": "speed: 1 as the mod has it; held to slowest (0.25, or 1 for some emotes that play once) to 2." },
               "person": { "type": "integer", "description": "move: whom, counted from 0 in the order the animation's people are placed (state's playing.people)." },
               "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" },
-              "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own: the partner's id from state." },
+              "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own, bring: the partner's id from state." },
               "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, copy_target, preset:<guid> or mcdf:<full path>." },
               "source": { "type": "string", "description": "add: copy_you, copy_target, preset:<guid> or mcdf:<full path>." } } } },
           { "name": "plappy_solo",
@@ -101,13 +101,13 @@ internal sealed unsafe class BridgeTools : IDisposable
               "role": { "type": "integer", "description": "play: your role, counted from 0. Default 0." },
               "repeat": { "type": "boolean", "description": "play: whether an emote that plays once repeats, for this play only; the user's setting stays as it is. Left out, it goes by the setting." } } } },
           { "name": "plappy_playlist",
-            "description": "The playlist: what plays after the running animation, each entry with a timer. When the first entry's timer is out, it starts as the running animation loops. Every action returns problem (null when it was done), items in order (id, title, wait in seconds, added in Unix seconds, owner, mine, here: belongs in GPose or outside as you are now, away: passed over while its owner is in GPose or after someone said no, waiting: what the head waits for besides its timer, which is over by itself; it is tried again at every loop, or every 3 s with nothing playing), head (the id of the one that is next: the first that is here and not away), starting (with nothing playing, the title of the one that starts as soon as it can, else null), switchIn (seconds until the head's timer is out, 0 while it waits for the loop, null without a head or with nothing playing), atLoop, loops, clip (the looping clip's time and length in seconds, null while there is none or the playlist is empty), playing (the running animation's id), status and notice (the last the playlist gave, with its time in Unix ms). add puts an animation at the end: in GPose on the picks, else on you alone in role. set_wait changes an entry's timer. remove takes one out, clear all of yours. A copy_target pick stays a copy of whoever is the target at the add. skip has the head's timer out now, and tries one again that was refused. start plays the head while nothing plays.",
+            "description": "The playlist: what plays after the running animation, each entry with a timer. When the first entry's timer is out, it starts as the running animation loops. Every action returns problem (null when it was done), items in order (id, title, wait in seconds, added in Unix seconds, owner, mine, here: belongs in GPose or outside as you are now, away: passed over while its owner is in GPose or after someone said no, waiting: what the head waits for besides its timer, which is over by itself; it is tried again at every loop, or every 3 s with nothing playing), head (the id of the one that is next: the first that is here and not away), starting (with nothing playing, the title of the one that starts as soon as it can, else null), switchIn (seconds until the head's timer is out, 0 while it waits for the loop, null without a head or with nothing playing), atLoop, loops, clip (the looping clip's time and length in seconds, null while there is none or the playlist is empty), playing (the running animation's id), status and notice (the last the playlist gave, with its time in Unix ms). add puts an animation at the end: in GPose on the picks, outside it on the picks too when there are any (you and partners only this client has), else on you alone in role. set_wait changes an entry's timer. remove takes one out, clear all of yours. A copy_target pick stays a copy of whoever is the target at the add. skip has the head's timer out now, and tries one again that was refused. start plays the head while nothing plays.",
             "writes": { "action": ["add", "remove", "set_wait", "skip", "start", "clear"] },
             "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["state", "add", "remove", "set_wait", "skip", "start", "clear"], "description": "Default state." },
               "id": { "type": "string", "description": "add: the animation's id from plappy_animations. remove, set_wait: the entry's id." },
               "wait": { "type": "integer", "description": "add, set_wait: seconds, 0 to 86400." },
-              "picks": { "type": "array", "items": { "type": "string" }, "description": "add in GPose: who takes each role, as for plappy_gpose play." },
+              "picks": { "type": "array", "items": { "type": "string" }, "description": "add: who takes each role, as for plappy_gpose play. Needed in GPose." },
               "role": { "type": "integer", "description": "add outside GPose: your role, counted from 0. Default 0." } } } },
           { "name": "plappy_slappy",
             "description": "Slappy & Grabby as Plappy reaches it. Every action returns problem (null when it was done), done (press: whether Slappy did anything), calls (which of Slappy's later calls were found), canPace, canDrive, rate (the animation's own speed, which Slappy is told), people (of the running animation: name, index, named: Slappy is told the rate for them, paced: Slappy sets their clip's speed or time by its own account, shows: Plappy leaves the clip to someone else), and panel, what the panel's Slappy section shows: available, dpsOn, problem, posed (GPose: anyone with anyone), people (index, name, you), running (giver, receiver, spot, mine, note: what else ending it does), speed and hearts (bits: 1 climax, 2 cum or squirt, 4 clean up, 8 push out). Outside GPose hearts is 0 in the first answer after 3 s without one: ask twice. Spots: 0 pussy, 1 butthole, 2 mouth, 3 left hand, 4 right hand, 5 breasts. speed sets Slappy's DPS speed: PUT IT BACK TO 1 at the end of a test. toggle starts a DPS between two people of the animation, or ends it when it runs. press presses a button of the heart: NEVER press 0 or 1 in a test on the user's profile, it counts in Slappy's saved statistics and is sent to pairs.",
@@ -299,6 +299,9 @@ internal sealed unsafe class BridgeTools : IDisposable
                 break;
             case "own":
                 return new { collection = cast.Own(Added(arguments)) };
+            case "bring":
+                cast.Bring(Added(arguments));
+                break;
             case "move":
                 var who = Number(arguments, "person") ?? throw new ArgumentException("person is missing.");
                 if (director.DrawnInGroup(who) is not { } drawn)
@@ -396,7 +399,7 @@ internal sealed unsafe class BridgeTools : IDisposable
         if (animation.Roles.Count == 0 || animation.Roles.Any(role => role.Key.Length == 0 || role.Mod.Length == 0))
             return (true, "A role has no animation yet.");
         wires.Recheck(animation);
-        return wires.Placed(animation) is { } placed ? (true, director.PlayInGPose(placed, [.. picks.Select(Pick)], null)) : (false, null);
+        return wires.Placed(animation) is { } placed ? (true, director.PlayCast(placed, [.. picks.Select(Pick)], null)) : (false, null);
     }
 
     /// <summary>The library's animation of that id. For some seconds after a load there are only the user's own.</summary>
@@ -445,9 +448,9 @@ internal sealed unsafe class BridgeTools : IDisposable
             case "add":
                 var id = Needed(arguments, "id");
                 var animation = Known(id);
-                CastPick[]? picks = client.IsGPosing ? [.. Picks(arguments).Select(Pick)] : null;
+                CastPick[]? picks = client.IsGPosing || arguments["picks"] != null ? [.. Picks(arguments).Select(Pick)] : null;
                 var role = picks == null ? Number(arguments, "role") ?? 0 : Math.Max(0, Array.FindIndex(picks, pick => pick is CastPick.You));
-                problem = Queue.Add(new PlayRequest(id, role, new string?[animation.Roles.Count], picks), animation.Name, Wait());
+                problem = Queue.Add(new PlayRequest(id, role, new string?[animation.Roles.Count], picks) { World = picks != null && !client.IsGPosing }, animation.Name, Wait());
                 break;
             case "remove":
                 Queue.Remove(Entry());

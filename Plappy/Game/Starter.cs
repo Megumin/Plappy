@@ -20,11 +20,10 @@ internal sealed unsafe class Starter(Configuration config, LibraryStore library,
             : director.BodyFor(role == request.MyRole, Find(request.Partners.ElementAtOrDefault(role)))) is not { Female: false })] : null;
 
     /// <summary>Whether it is for where you are: in GPose, or outside.</summary>
-    public bool Here(PlayRequest request) => request.Picks != null == inGPose();
+    public bool Here(PlayRequest request) => request.Posed == inGPose();
 
     /// <summary>Why it can't be started here and now, for a reason that isn't about this animation; null when it can.</summary>
-    public string? Waits(PlayRequest request) => request.Picks != null && !inGPose() ? "Enter GPose first."
-        : request.Picks == null && inGPose() ? "Leave GPose first." : director.Unable;
+    public string? Waits(PlayRequest request) => Here(request) ? director.Unable : request.Posed ? "Enter GPose first." : "Leave GPose first.";
 
     /// <summary>Has its files looked up anew, in case an option was switched since. The clips that were read are kept.</summary>
     public void Refresh(PlayRequest request) => wires.Forget(request.AnimationId);
@@ -64,7 +63,7 @@ internal sealed unsafe class Starter(Configuration config, LibraryStore library,
         if (wires.Placed(animation) is not { } placed || Plan(animation, request) is not { } plan)
             return new Refusal("Its clips are still being read.", Cause.Passing);
         if (request.Picks is { } picks)
-            return director.StartInGPose(placed, picks, plan, request.Target);
+            return director.StartCast(placed, picks, plan, request.Target);
         foreach (var uid in Others(request))
             if (Find(uid) is not { } peer)
                 return new Refusal("Your partner isn't connected in Slappy & Grabby.", Cause.Passing);

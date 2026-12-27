@@ -30,7 +30,7 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
     /// <summary>Why no DPS can be started or ended now, for the user; null when it can, and when <see cref="Available"/> or <see cref="DpsOn"/> says why.</summary>
     public string? Problem { get; private set; }
 
-    /// <summary>In GPose anyone can do it with anyone, and all of it can be ended here. Outside, one of the two is always you.</summary>
+    /// <summary>In GPose, and with partners Plappy added, anyone can do it with anyone, and all of it can be ended here. Else one of the two is always you.</summary>
     public bool Posed { get; private set; }
 
     /// <summary>Who of the animation is here, in the order of its roles.</summary>
@@ -85,8 +85,8 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
     }
 
     /// <summary>
-    /// Presses one of Slappy's heart buttons (0 climax, 1 cum or squirt, 2 clean up, 3 push out); whether it did anything. In GPose they are for
-    /// the two people picked, or for one who is both, the climax for everyone in a DPS; outside, Slappy knows whom.
+    /// Presses one of Slappy's heart buttons (0 climax, 1 cum or squirt, 2 clean up, 3 push out); whether it did anything. In GPose, and with
+    /// partners Plappy added, they are for the two people picked, or for one who is both, the climax for everyone in a DPS; else Slappy knows whom.
     /// </summary>
     public bool Press(int button, int giver, int receiver)
     {
@@ -98,19 +98,35 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
         var (gives, receives) = (Find(giver) != null && giver != receiver, Find(receiver) != null);
         return button switch
         {
-            0 => slappy.GroupClimax(),
+            0 => director.OnlyHere ? ClimaxHere() : slappy.GroupClimax(),
             // Both, whatever the first one answers.
-            1 => (gives && slappy.Climax(giver)) | (receives && slappy.Climax(receiver)),
-            2 => (gives && slappy.CleanUp(giver)) | (receives && slappy.CleanUp(receiver)),
-            3 => receives && slappy.PushOut(receiver),
+            1 => (gives && For(giver, slappy.Climax)) | (receives && For(receiver, slappy.Climax)),
+            2 => (gives && For(giver, slappy.CleanUp)) | (receives && For(receiver, slappy.CleanUp)),
+            3 => receives && For(receiver, slappy.PushOut),
             _ => false,
         };
+
+        // Outside GPose you have the heart itself.
+        bool For(int index, Func<int, bool> theirs) => director.OnlyHere && Find(index) is { You: true } ? slappy.PressHeart(button) : theirs(index);
     }
+
+    /// <summary>Yours brings whoever is in a DPS with you along; without you in one, each partner comes by themselves.</summary>
+    private bool ClimaxHere()
+    {
+        if (YouAreIn)
+            return slappy.PressHeart(0);
+        var any = false;
+        foreach (var index in Running.SelectMany(dps => new[] { dps.Giver, dps.Receiver }).Distinct())
+            any |= slappy.Climax(index);
+        return any;
+    }
+
+    private bool YouAreIn => Running.Any(dps => Find(dps.Giver) is { You: true } || Find(dps.Receiver) is { You: true });
 
     private void Read()
     {
         next = Now + Every;
-        (Available, DpsOn, Posed) = (slappy.Loaded, slappy.DpsOn, director.InGPose && !director.Aside);
+        (Available, DpsOn, Posed) = (slappy.Loaded, slappy.DpsOn, director.InGPose && !director.Aside || director.OnlyHere);
         People = [.. director.People.Where(person => person.Index >= 0).OrderBy(person => person.Role).Select(person => new PanelPerson(person.Index, person.Name, person.You))];
         Problem = !Available || !DpsOn ? null
             : !director.Active ? "Play an animation first."
@@ -128,7 +144,8 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
             : [.. slappy.LivePairs().Where(dps => Both(dps.Giver, dps.Receiver)).Select(dps => Live(Find(dps.Giver)!.Value, Find(dps.Receiver)!.Value, dps.Spot, dps.Mine))];
         Speed = slappy.DpsSpeed();
         // Asked also when nothing can be pressed: Slappy only works it out for someone who keeps asking.
-        var hearts = Posed ? (Running.Count > 0 ? 1 : 0) | (People.Count > 0 ? 2 | 4 | 8 : 0) : slappy.HeartState();
+        var yours = !Posed || director.OnlyHere ? slappy.HeartState() : 0;
+        var hearts = Posed ? (director.OnlyHere && YouAreIn ? yours & 1 : Running.Count > 0 ? 1 : 0) | (People.Count > 0 ? 2 | 4 | 8 : 0) : yours;
         Hearts = director.Started && !director.Aside ? hearts : 0;
 
         static PanelDps Live(PanelPerson giver, PanelPerson receiver, int spot, bool begun) => new(giver.Index, receiver.Index, spot, giver.You || receiver.You)

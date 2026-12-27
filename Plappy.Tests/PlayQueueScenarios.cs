@@ -245,6 +245,28 @@ internal static class PlayQueueScenarios
         table.Pass(3100);
         Check(table is { Tried: "in", Titles: "out", Queue.Starting: null }, "nor does the next outside start for one that went with GPose");
 
+        table = new Table(false);
+        table.Queue.Tick();
+        PlayRequest world = Posed("world", new CastPick.You(), new CastPick.Actor(200, 5)) with { World = true };
+        Add(table, 0, world);
+        table.Queue.Start();
+        Same("world", table.Tried, "one with a partner only this screen shows starts outside GPose");
+        table.Director.End(Ended.Stopped);
+        table.Queue.Tick();
+        Add(table, 0, world);
+        Add(table, 0, Posed("copy", new CastPick.You(), new CastPick.New(new CastSource(CastKind.You))) with { World = true });
+        table.Director.InGPose = true;
+        table.Queue.Tick();
+        Check(table is { Titles: "copy", Queue.Head: null }, "it goes with the partner as GPose begins, and one that adds its partner waits for the end of it");
+        Same("Leave GPose first.", table.Queue.Add(world, "world", 0), "and can't be added there");
+        table.Director.InGPose = false;
+        Add(table, 0, world);
+        table.Director.LeftActor = new CastPick.Actor(200, 5);
+        table.Queue.Tick();
+        table.Director.LeftActor = null;
+        table.Queue.Tick();
+        Same("copy", table.Titles, "one goes as its partner does, also when someone else has their place at once");
+
         // The start ended what played, and someone is drawn again.
         table = new Table();
         Add(table, 0, Solo("a"));

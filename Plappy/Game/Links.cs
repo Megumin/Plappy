@@ -52,8 +52,9 @@ internal sealed class SlappyLink : IDisposable
     private readonly ICallGateSubscriber<int, bool> press;
     private readonly ICallGateSubscriber<bool> groupClimax;
     private readonly ICallGateSubscriber<int, bool> climax, cleanUp, pushOut;
+    private readonly ICallGateSubscriber<int[], object> guests;
     private readonly List<(int Giver, int Receiver, int Spot)> own = [];
-    private bool startedDps;
+    private bool startedDps, partnersTold;
     private long next;
     private bool warned;
 
@@ -82,6 +83,7 @@ internal sealed class SlappyLink : IDisposable
         climax = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Gpose.Actor.Climax");
         cleanUp = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Gpose.Actor.CleanUp");
         pushOut = pi.GetIpcSubscriber<int, bool>("GrabbySlappy.Gpose.Actor.PushOut");
+        guests = pi.GetIpcSubscriber<int[], object>("GrabbySlappy.Actors.Guests");
         received = pi.GetIpcSubscriber<string, int, string, string, long, object>("GrabbySlappy.Anim.Received");
         received.Subscribe(OnReceived);
     }
@@ -90,10 +92,10 @@ internal sealed class SlappyLink : IDisposable
     public bool Ready { get; private set; }
 
     /// <summary>
-    /// The same this very moment: one loaded anew has forgotten every animation. An older Slappy doesn't count; <c>Anim.HoldPlace</c> came
-    /// after the last one Plappy doesn't work with, together with every later call.
+    /// The same this very moment: one loaded anew has forgotten every animation. An older Slappy doesn't count; <c>Actors.Guests</c> came
+    /// last of every call Plappy makes.
     /// </summary>
-    public bool Loaded => version.HasFunction && holdPlace.HasAction;
+    public bool Loaded => version.HasFunction && guests.HasAction;
 
     /// <summary>Whether DPS is switched on in Slappy.</summary>
     public bool DpsOn { get; private set; }
@@ -141,6 +143,16 @@ internal sealed class SlappyLink : IDisposable
     public string? Send(string[] uids, int token, string title, string packet) =>
         Call(() => send.InvokeFunc(uids, token, title, packet), "Slappy & Grabby isn't running.") is { Length: > 0 } why ? why : null;
 
+    /// <summary>The partners Plappy added outside GPose, told every tick while there are any: Slappy treats them as actors of its own then.</summary>
+    public void Partners(int[] indexes)
+    {
+        if (indexes.Length == 0 && !partnersTold)
+            return;
+        partnersTold = indexes.Length > 0;
+        if (Loaded)
+            Call(() => { guests.InvokeAction(indexes); return true; }, false);
+    }
+
     /// <summary>
     /// The actors Plappy times and places, so Slappy leaves them alone, but for its speed and its climax; asked again while it lasts. False
     /// without Slappy, and nothing is held.
@@ -184,7 +196,7 @@ internal sealed class SlappyLink : IDisposable
         return Call(() => dpsStart.InvokeFunc(partner, spot, receive, ask), "Slappy & Grabby is missing or too old.") is { Length: > 0 } why ? why : null;
     }
 
-    /// <summary>Poses a DPS between two GPose actors; why not, or null. One the user already posed stays theirs.</summary>
+    /// <summary>Poses a DPS between two GPose actors, or outside with <see cref="Partners"/>; why not, or null. One the user already posed stays theirs.</summary>
     public string? PoseDps(int giver, int receiver, int spot)
     {
         if (!Call(dpsOn.InvokeFunc, false))
@@ -195,7 +207,7 @@ internal sealed class SlappyLink : IDisposable
             return "Slappy & Grabby didn't take it.";
         own.Add((giver, receiver, spot));
         var now = Call(posed.InvokeFunc, []);
-        return own.RemoveAll(pair => !now.Contains(pair)) > 0 ? "one of them ended another. In GPose, Slappy & Grabby has whoever gives in one place at a time." : null;
+        return own.RemoveAll(pair => !now.Contains(pair)) > 0 ? "one of them ended another. Unless both are players, Slappy & Grabby has whoever gives in one place at a time." : null;
     }
 
     /// <summary>The same because the user wants this very one: another that ends for it is no problem then.</summary>
@@ -205,7 +217,7 @@ internal sealed class SlappyLink : IDisposable
         return own.Contains((giver, receiver, spot)) ? null : why;
     }
 
-    /// <summary>Ends a DPS between two GPose actors, whoever posed it; why not, or null.</summary>
+    /// <summary>Ends a posed DPS, whoever posed it; why not, or null.</summary>
     public string? UnposeDps(int giver, int receiver, int spot)
     {
         own.Remove((giver, receiver, spot));
@@ -220,7 +232,7 @@ internal sealed class SlappyLink : IDisposable
 
     private const string Over = "it isn't running any more.";
 
-    /// <summary>The DPS posed in GPose, by object index.</summary>
+    /// <summary>The DPS posed in GPose or with partners, by object index.</summary>
     public List<(int Giver, int Receiver, int Spot)> PosedPairs() => Call(posed.InvokeFunc, []);
 
     /// <summary>The DPS that run with you in them, out of GPose, by object index, and whether they were begun here.</summary>
@@ -271,7 +283,11 @@ internal sealed class SlappyLink : IDisposable
         }
     }
 
-    public void Dispose() => received.Unsubscribe(OnReceived);
+    public void Dispose()
+    {
+        Partners([]);
+        received.Unsubscribe(OnReceived);
+    }
 }
 
 /// <summary>Your own temporary offset in Simple Heels, which its sync carries to everyone who sees you.</summary>

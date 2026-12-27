@@ -7,11 +7,17 @@ using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
 
-/// <summary>In GPose: who takes each role of the picked animation, and the partners Plappy added.</summary>
+/// <summary>
+/// In GPose, and outside it for partners on this screen only: who takes each role of the picked animation, and the partners Plappy added.
+/// </summary>
 internal sealed partial class LibraryWindow
 {
-    // One for each role, only in GPose.
+    // One for each role, only while Casting.
     private CastPick[] picks = [];
+    // Outside GPose: whether the roles go to partners Plappy adds, rather than to people connected in Slappy.
+    private bool onScreen;
+    // Whether the picks are from GPose.
+    private bool pickedPosed;
     // The new partner the settings named when the picks were last looked at.
     private CastPick? standing;
     // The recent files that are gone, looked up as the list opens.
@@ -19,13 +25,24 @@ internal sealed partial class LibraryWindow
 
     private CastPick DefaultPartner => new CastPick.New(director.Partner);
 
+    /// <summary>Whether every role is given to someone who is here, by a pick.</summary>
+    private bool Casting => inGPose() || onScreen;
+
+    /// <summary>The picks are for one visit to GPose, or for the time until the next one.</summary>
+    private void DropPicks()
+    {
+        if (!Casting || pickedPosed != inGPose())
+            picks = [];
+        pickedPosed = inGPose();
+    }
+
     /// <summary>
-    /// Keeps a pick for each role in GPose: at first you and new partners, and a new partner in place of someone who left. The cast stays as
+    /// Keeps a pick for each role with a cast: at first you and new partners, and a new partner in place of someone who left. The cast stays as
     /// another animation is picked: who is in the scene is who plays.
     /// </summary>
     private void CheckPicks(PairAnimation animation)
     {
-        if (!inGPose())
+        if (!Casting)
         {
             picks = [];
             return;
@@ -112,9 +129,24 @@ internal sealed partial class LibraryWindow
                 Take(role, pick);
 
         Ui.SectionHeader("Add a partner");
+        // The file is for this row, wherever its slider is by then.
+        var (animation, row) = (picked, seats.RowAt(role));
+        DrawSources(source => picks[role] is CastPick.New { Source: var now } && now == source, source => Take(role, new CastPick.New(source)), source =>
+        {
+            // Another animation may be picked by now, or GPose over.
+            if (picked == animation && row < seats.Count && seats[row] < picks.Length)
+                Take(seats[row], new CastPick.New(source));
+        });
+        ImGui.EndCombo();
+    }
+
+    /// <summary>What a new partner can be made from, as the entries of an open list.</summary>
+    /// <param name="later">For a file picked in a dialog, which closes some time after the list.</param>
+    private void DrawSources(Func<CastSource, bool> on, Action<CastSource> take, Action<CastSource> later)
+    {
         Add("Copy of you", new CastSource(CastKind.You));
         var target = director.TargetName;
-        Add(TargetCopy(target), new CastSource(CastKind.Target), target == null ? "Target someone else in GPose first." : null, target != null);
+        Add(TargetCopy(target), new CastSource(CastKind.Target), target == null ? $"Target someone else{(inGPose() ? " in GPose" : string.Empty)} first." : null, target != null);
         foreach (var preset in presets.Own)
             Add(preset.Name, new CastSource(CastKind.Preset, preset.Id));
         foreach (var preset in presets.Others)
@@ -126,31 +158,24 @@ internal sealed partial class LibraryWindow
                 Remember(file);
         }
         if (ImGui.Selectable("MCDF file…"))
-        {
-            // The file is for this row, wherever its slider is by then.
-            var (animation, row) = (picked, seats.RowAt(role));
             dialogs.OpenFileDialog("Pick an MCDF file", "MCDF files{.mcdf}", (ok, file) =>
             {
                 if (!ok)
                     return;
                 Remember(file);
-                // Another animation may be picked by now, or GPose over.
-                if (picked == animation && row < seats.Count && seats[row] < picks.Length)
-                    Take(seats[row], new CastPick.New(new CastSource(CastKind.Mcdf, File: file)));
+                later(new CastSource(CastKind.Mcdf, File: file));
             });
-        }
         Ui.Tooltip("A character saved to a file by a sync plugin or a posing plugin.");
         if (ImGui.Selectable("Edit presets…"))
             openSettings();
-        ImGui.EndCombo();
 
         bool Add(string label, CastSource source, string? help = null, bool enabled = true)
         {
             var clicked = false;
             using (Ui.Disabled(!enabled))
-                if (ImGui.Selectable($"{label}##{source.Kind}{source.Preset}{source.File}", picks[role] is CastPick.New { Source: var now } && now == source))
+                if (ImGui.Selectable($"{label}##{source.Kind}{source.Preset}{source.File}", on(source)))
                 {
-                    Take(role, new CastPick.New(source));
+                    take(source);
                     clicked = true;
                 }
             if (help != null)
@@ -186,20 +211,65 @@ internal sealed partial class LibraryWindow
             return;
         if (Chip.Draw("Save places", "Save places", false, icon: FontAwesomeIcon.Save))
             director.SaveLineUp();
-        Ui.Tooltip("Keeps where everyone stands now with this animation in GPose. Move them first, with the Move button or a posing plugin.");
+        Ui.Tooltip("Keeps where everyone stands now with this animation. Move them first, with the Move button or a posing plugin.");
     }
 
-    /// <summary>The partners Plappy added. Removing one that plays ends the animation.</summary>
+    /// <summary>The partners Plappy added, below the play buttons.</summary>
     private void DrawCast()
     {
         if (cast.Actors.Count == 0)
             return;
         ImGui.Spacing();
-        using var _ = Card.Open("Partners in GPose", FontAwesomeIcon.UserFriends);
+        using var _ = Card.Open("Partners here", FontAwesomeIcon.UserFriends);
+        DrawPartners();
+    }
+
+    /// <summary>Outside GPose, also with no animation picked: adds partners, and has those who are there.</summary>
+    private void DrawPartnersPopup()
+    {
+        if (!ImGui.BeginPopup("##partners"))
+            return;
+        Heading.Draw("Partners on your screen");
+        Ui.Hint("Only you see them. Those you add here stay until you change zones or open GPose.");
+        ImGui.SetNextItemWidth(240 * Theme.Current.Metrics.Scale);
+        using (Ui.Disabled(cast.Problem != null || director.Unable != null))
+            if (ImGui.BeginCombo("##add", "Add a partner", ImGuiComboFlags.HeightLarge))
+            {
+                if (ImGui.IsWindowAppearing())
+                    goneFiles = [.. config.RecentMcdf.Where(file => !File.Exists(file))];
+                DrawSources(_ => false, AddPartner, AddPartner);
+                ImGui.EndCombo();
+            }
+        if ((cast.Problem ?? director.Unable) is { } problem)
+            Notice.Draw(Severity.Info, problem);
+        DrawPartners();
+        ImGui.EndPopup();
+    }
+
+    private void AddPartner(CastSource source)
+    {
+        // The dialog for a file may close in GPose.
+        if (inGPose())
+            return;
+        note = cast.Add(source, director.YourIndex(), director.Target()).Problem ?? string.Empty;
+        if (note.Length == 0)
+            onScreen = true;
+    }
+
+    /// <summary>Those who are there. Removing one that plays ends the animation.</summary>
+    private void DrawPartners()
+    {
         foreach (var actor in cast.Actors.ToList())
         {
             ImGui.PushID(actor.Id);
-            var removed = Ui.GhostIconButton("remove", FontAwesomeIcon.Trash, "Remove them from GPose");
+            var removed = Ui.GhostIconButton("remove", FontAwesomeIcon.Trash, "Remove them");
+            if (!inGPose())
+            {
+                ImGui.SameLine();
+                using (Ui.Disabled(actor.Stage == CastStage.Failed || director.People.Any(person => person.Cast == actor)))
+                    if (Ui.GhostIconButton("bring", FontAwesomeIcon.MapMarkerAlt, "Bring them in front of you"))
+                        cast.Bring(actor);
+            }
             ImGui.PopID();
             ImGui.SameLine();
             ImGui.AlignTextToFramePadding();

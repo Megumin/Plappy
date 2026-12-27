@@ -17,7 +17,7 @@ internal sealed class SlappyState
     /// <summary>Why the DPS that was clicked a few seconds ago didn't start or end, or null.</summary>
     public string? Refused { get; set; }
 
-    /// <summary>In GPose anyone can do it with anyone, and all of it can be ended here. Outside, one of the two is always the user.</summary>
+    /// <summary>In GPose, and with partners Plappy added, anyone can do it with anyone, and all of it can be ended here. Else one of the two is always the user.</summary>
     public bool Posed { get; set; }
 
     /// <summary>Who can take part, in the order of the animation's roles.</summary>

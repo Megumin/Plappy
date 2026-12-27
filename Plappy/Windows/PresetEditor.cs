@@ -61,9 +61,9 @@ internal sealed class PresetEditor(PresetBook presets, Cast cast, PenumbraLink p
         {
             if (Chip.Draw("Add a preset", "Add a preset", false, icon: FontAwesomeIcon.Plus))
                 Edit(new PartnerPreset(Guid.NewGuid(), string.Empty, null, null, null));
-            Ui.Tooltip("A partner to add in GPose, with a name and a look of their own.");
+            Ui.Tooltip("A partner to add, in GPose or outside it, with a name and a look of their own.");
         }
-        Ui.HintWrapped("While a partner is in GPose, their preset's collection is assigned to their name in Penumbra. It is taken back when they go.");
+        Ui.HintWrapped("While a partner is there, their preset's collection is assigned to their name in Penumbra. It is taken back when they go.");
     }
 
     private void DrawOthers(IReadOnlyList<PartnerPreset> others)
@@ -91,7 +91,7 @@ internal sealed class PresetEditor(PresetBook presets, Cast cast, PenumbraLink p
         ImGui.PushID("preset-editor");
         Heading.Rule();
         var name = preset.Name;
-        Ui.LabeledInput("Name", "##name", ref name, 40, "First Last", "The partner's name in GPose. Penumbra and Glamourer tell them apart by it.");
+        Ui.LabeledInput("Name", "##name", ref name, 40, "First Last", "The partner's name in the game. Penumbra and Glamourer tell them apart by it.");
         var problem = PartnerPreset.Problem(name, presets.Own, preset.Id, yourName());
         if (problem != null)
             Notice.Draw(Severity.Warning, problem);

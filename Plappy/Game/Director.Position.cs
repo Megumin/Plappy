@@ -23,45 +23,105 @@ internal sealed unsafe partial class Director
     private Placement givenSpot;
     private bool moving;
     private (Vector3 At, float Yaw, Vector3 Offset, float Turn) movedTo;
-    // In GPose: the animation as it plays there, the role of each of its people, and the spot of the first one's, whom the others are placed from.
+    // With a cast: the animation as it plays, the role of each of its people, and the spot of the first one's, whom the others are placed from.
     private (PairAnimation Animation, List<int> Order, Placement Anchor)? group;
-    // In GPose: the first was moved on their own, so the others stay where they are rather than go along.
-    private bool othersStay;
+    // Until when the others stay where they are rather than go along with the first, who was moved on their own. A while, not a frame: Simple
+    // Heels draws you where you were moved only later.
+    private long othersStayUntil;
 
     private bool Joined => session is { Host: false } && stage != null;
 
     /// <summary>Why nobody can be moved now, or null.</summary>
-    public string? MoveProblem => client.IsGPosing ? Grouped ? null : "Play an animation in GPose first. Then everyone in it can be moved here."
-        : !heels.Ready ? "Moving yourself needs Simple Heels."
+    public string? MoveProblem => Grouped ? null : client.IsGPosing ? "Play an animation in GPose first. Then everyone in it can be moved here." : OwnMoveProblem;
+
+    /// <summary>Why you can't be moved outside GPose now, or null.</summary>
+    private string? OwnMoveProblem => !heels.Ready ? "Moving yourself needs Simple Heels."
         : Blocked() ?? (Movable(player.At(0)) ? null : "Simple Heels can only move you in a looping emote, or while you sit or lie down.");
 
-    /// <summary>Whether an animation plays in GPose, whose people are moved one by one instead of you with Simple Heels.</summary>
-    public bool Grouped => client.IsGPosing && kind == Kind.GPose && startedOn && stage != null && group != null;
-
-    /// <summary>Those of the animation that plays in GPose, each with their role; the first is the one the others stand by.</summary>
-    public IReadOnlyList<string> GroupNames => Grouped && group is { } playing
-        ? [.. stage!.People.Zip(playing.Order, (person, role) => $"{playing.Animation.Roles[role].Name}: {person.Name}")] : [];
-
-    /// <summary>Whom of them can be moved: each on their own, and after them all together.</summary>
-    public IReadOnlyList<string> MoveNames => GroupNames is { Count: > 1 } names ? [.. names, names.Count == 2 ? "Both" : "Everyone"] : GroupNames;
-
-    /// <summary>Whether places are kept for the animation that plays in GPose.</summary>
-    public bool HasSavedLineUp => group is { } playing && library.Note(playing.Animation.Id) is { Places.Count: > 0 };
-
-    /// <summary>Where one of them is drawn; for all together, where the first is.</summary>
-    public (Vector3 At, float Yaw)? DrawnInGroup(int who) =>
-        Grouped && who >= 0 && who <= stage!.People.Count && Stage.Place(player.At(stage.People[who % stage.People.Count].Index), out var yaw) is { } at ? (at, yaw) : null;
+    // An animation with a cast that plays where you are.
+    private bool GroupPlays => Casts && client.IsGPosing == (kind == Kind.GPose) && startedOn && stage != null && group != null;
 
     /// <summary>
-    /// Has one of them drawn there, as a posing plugin would; for all together (the count of the people), the first. <see cref="Position"/> does
+    /// Whether people are moved one by one instead of only you with Simple Heels: those of the animation that plays in GPose, or outside it the
+    /// partners standing there, also while nothing plays.
+    /// </summary>
+    public bool Grouped => client.IsGPosing ? GroupPlays : (!Active || kind == Kind.World) && cast.Actors.Any(Placeable);
+
+    private static bool Placeable(CastActor partner) => partner.Stage == CastStage.Ready;
+
+    /// <summary>Those of the animation that plays with a cast, each with their role; the first is the one the others stand by.</summary>
+    public IReadOnlyList<string> GroupNames => GroupPlays && group is { } playing
+        ? [.. stage!.People.Zip(playing.Order, (person, role) => $"{playing.Animation.Roles[role].Name}: {person.Name}")] : [];
+
+    /// <summary>
+    /// Whom can be moved, each on their own: in GPose the animation's people, outside it the partners and you when Simple Heels can. After them,
+    /// all of an animation's people together.
+    /// </summary>
+    public IReadOnlyList<string> MoveNames => [.. Singles(), .. Together ? [stage!.People.Count == 2 ? "Both" : "Everyone"] : Array.Empty<string>()];
+
+    private IEnumerable<string> Singles() => client.IsGPosing ? GroupNames
+        : [.. cast.Actors.Where(Placeable).Select(partner => partner.Label), .. OwnMoveProblem == null ? ["You"] : Array.Empty<string>()];
+
+    // Whether the animation's people can be moved together: by the first, whom the others go with.
+    private bool Together => GroupPlays && stage!.People.Count > 1 && (client.IsGPosing || stage.People[0].Index != 0 || OwnMoveProblem == null);
+
+    /// <summary>Whether places are kept for the animation that plays with a cast.</summary>
+    public bool HasSavedLineUp => group is { } playing && library.Note(playing.Animation.Id) is { Places.Count: > 0 };
+
+    /// <summary>Where one of <see cref="MoveNames"/> is drawn; for all together, where the first is.</summary>
+    public (Vector3 At, float Yaw)? DrawnInGroup(int who) => Grouped && Moves(who) is >= 0 and var index && Stage.Place(player.At(index), out var yaw) is { } at ? (at, yaw) : null;
+
+    /// <summary>The object index of one of <see cref="MoveNames"/>; -1 for none.</summary>
+    private int Moves(int who)
+    {
+        if (who < 0)
+            return -1;
+        if (Together && who == MoveNames.Count - 1)
+            return stage!.People[0].Index;
+        if (client.IsGPosing)
+            return who < stage!.People.Count ? stage.People[who].Index : -1;
+        var partners = cast.Actors.Where(Placeable).ToList();
+        return who < partners.Count ? partners[who].Index : who == partners.Count && OwnMoveProblem == null ? 0 : -1;
+    }
+
+    /// <summary>
+    /// What stays the same of one of <see cref="MoveNames"/> while others come and go before them: outside GPose a partner's id, 0 for you, or -1 for all
+    /// together; in GPose, where the people don't change while it plays, below 0.
+    /// </summary>
+    public int KeyOf(int who) => client.IsGPosing ? -1 - who : Together && who == MoveNames.Count - 1 ? -1 : cast.Actors.Where(Placeable).ElementAtOrDefault(who)?.Id ?? 0;
+
+    /// <summary>Which of <see cref="MoveNames"/> a <see cref="KeyOf"/> is; -1 for none any more.</summary>
+    public int WhoIs(int key)
+    {
+        if (client.IsGPosing)
+            return key < 0 && -1 - key < MoveNames.Count ? -1 - key : -1;
+        if (key < 0)
+            return Together ? MoveNames.Count - 1 : -1;
+        var partners = cast.Actors.Where(Placeable).ToList();
+        return key > 0 ? partners.FindIndex(partner => partner.Id == key) : partners.Count == 0 || OwnMoveProblem == null ? partners.Count : -1;
+    }
+
+    /// <summary>Whether one of <see cref="MoveNames"/> is you, moved with Simple Heels.</summary>
+    public bool IsYou(int who) => !client.IsGPosing && KeyOf(who) == 0;
+
+    /// <summary>
+    /// Has one of them drawn there, as a posing plugin would (you with Simple Heels); for all together, the first. <see cref="Position"/> does
     /// the rest: it is their spot from now on, and only all together takes the others along.
     /// </summary>
     public void MoveInGroup(int who, Vector3 at, float yaw)
     {
         if (DrawnInGroup(who) == null)
             return;
-        othersStay = who == 0 && stage!.People.Count > 1;
-        var actor = &player.At(stage!.People[who % stage.People.Count].Index)->GameObject;
+        var index = Moves(who);
+        var alone = GroupPlays && stage!.People.Count > 1 && index == stage.People[0].Index && !(Together && who == MoveNames.Count - 1);
+        othersStayUntil = alone ? Environment.TickCount64 + 500 : 0;
+        // Your own character is the server's to place.
+        if (index == 0)
+        {
+            MoveTo(at, yaw);
+            return;
+        }
+        var actor = &player.At(index)->GameObject;
         // What lifts them where they are drawn, the height of their shoes as a rule, stays on: taken off for a frame, they would hop while
         // they are dragged, and the others with them.
         var stands = at - ((Vector3)actor->DrawObject->Object.Position - (Vector3)actor->Position);
@@ -86,7 +146,7 @@ internal sealed unsafe partial class Director
     /// <summary>Has you drawn there from now on; <see cref="MoveDone"/> once you stay.</summary>
     public void MoveTo(Vector3 at, float yaw)
     {
-        if (MoveProblem != null || client.IsGPosing)
+        if (OwnMoveProblem != null || client.IsGPosing)
             return;
         var you = player.At(0);
         Vector3 stands = you->GameObject.Position;
@@ -168,10 +228,10 @@ internal sealed unsafe partial class Director
         library.Save();
     }
 
-    /// <summary>Whether everyone's places can be kept now: it plays in GPose, with others, and the library still has it with these roles.</summary>
+    /// <summary>Whether everyone's places can be kept now: it plays with a cast of several, and the library still has it with these roles.</summary>
     public bool CanSaveLineUp => startedOn && group is { Order.Count: > 1 } playing && library.Find(playing.Animation.Id)?.Roles.Count == playing.Order.Count;
 
-    /// <summary>Keeps where everyone in GPose stands now with the animation. The anchor's own place stays as it is: the others go by it.</summary>
+    /// <summary>Keeps where everyone of the cast stands now with the animation. The anchor's own place stays as it is: the others go by it.</summary>
     public void SaveLineUp()
     {
         if (!CanSaveLineUp || group is not { } playing)
@@ -185,7 +245,7 @@ internal sealed unsafe partial class Director
         library.Save();
     }
 
-    /// <summary>Forgets everyone's places in GPose. While it plays there, they go back to where the animation has them.</summary>
+    /// <summary>Forgets everyone's places. While it plays with a cast, they go back to where the animation has them.</summary>
     public void ForgetLineUp(string animation)
     {
         library.Edit(animation, note => note.Places.Clear());

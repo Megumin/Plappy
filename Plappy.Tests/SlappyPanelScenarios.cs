@@ -93,6 +93,27 @@ internal static class SlappyPanelScenarios
         Check(slappy.Asked.SequenceEqual(["climax 200", "clean 200", "push 200"]), "who is asked once each time");
     }
 
+    /// <summary>Outside GPose, with partners only this screen shows.</summary>
+    public static void WithPartners()
+    {
+        var (director, slappy, panel) = Play(false, You(0, 0), Other("Ann", 210, 1), Other("Bea", 211, 2));
+        director.OnlyHere = true;
+        Same(null, panel.Toggle(210, 211, 0), "two partners can");
+        Check(slappy.Asked is ["pose 210 211 0"] && panel is { Posed: true, Problem: null, Hearts: 15 }, "posed, with nobody to ask");
+        slappy.Asked.Clear();
+        Check(panel.Press(0, 0, 210) && slappy.Asked is ["climax 210", "climax 211"], "each by themselves, without you in it");
+
+        Same(null, panel.Toggle(0, 211, 1), "yours into theirs");
+        Same("pose 0 211 1", slappy.Asked[^1], "posed as well");
+        Same(14, panel.Hearts, "with you in one it is your heart, which waits after a climax");
+        slappy.Heart = 1;
+        slappy.Asked.Clear();
+        Check(panel.Press(0, 0, 210) && panel.Hearts == 15 && slappy.Asked is ["heart 0"], "and it brings them along");
+        slappy.Asked.Clear();
+        Check(panel.Press(1, 0, 210) && panel.Press(2, 211, 0) && panel.Press(3, 210, 0), "the others");
+        Check(slappy.Asked.SequenceEqual(["heart 1", "climax 210", "clean 211", "heart 2", "heart 3"]), "you by your heart, they by theirs");
+    }
+
     public static void Refused()
     {
         var (director, slappy, panel) = Play(false, You(), Other("Ann", 12, 1), Other("Bea", 14, 2));

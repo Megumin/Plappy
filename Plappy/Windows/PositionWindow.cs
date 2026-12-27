@@ -8,12 +8,14 @@ namespace Plappy.Windows;
 
 /// <summary>
 /// While it is open, a gizmo on your character moves and turns them; what it did can be kept with the animation that plays. In GPose the gizmo
-/// is on whoever of the animation is picked here or in the playing view.
+/// is on whoever of the animation is picked here or in the playing view, and outside it on a partner Plappy added while there is one.
 /// </summary>
 internal sealed class PositionWindow : ToolWindow
 {
     private readonly Director director;
     private readonly PositionGizmo gizmo;
+    // Who it is on, whatever their place in the list is by now.
+    private int key = int.MinValue;
 
     public PositionWindow(Director director) : base("Position###plappy-position")
     {
@@ -22,23 +24,28 @@ internal sealed class PositionWindow : ToolWindow
         SizeCondition = ImGuiCond.FirstUseEver;
     }
 
-    /// <summary>In GPose, whom of the animation's people the gizmo is on.</summary>
+    /// <summary>Whom of <see cref="Director.MoveNames"/> the gizmo is on.</summary>
     public int Who
     {
-        get => gizmo.Who;
+        get
+        {
+            if (director.WhoIs(key) < 0)
+                Who = 0;
+            return Math.Max(0, director.WhoIs(key));
+        }
         set
         {
-            if (gizmo.Who == value)
+            if (director.KeyOf(value) is var other && other == key)
                 return;
             // A drag doesn't go on with someone else.
             gizmo.End();
-            gizmo.Who = value;
+            key = other;
         }
     }
 
     /// <summary>What can be done with the places of what plays now.</summary>
-    public PlaceState Places => director.Grouped ? new PlaceState(true, director.CanSaveLineUp, director is { HasSavedLineUp: true, PlayingId: not null }, director.Active)
-        : new PlaceState(false, director.CanSave, director.HasSaved, director.Active);
+    public PlaceState Places => director.Grouped ? new PlaceState(true, director.CanSaveLineUp, director is { HasSavedLineUp: true, PlayingId: not null }, director.Active) { MovesBack = director.IsYou(Who) }
+        : new PlaceState(false, director.CanSave, director.HasSaved, director.Active) { MovesBack = true };
 
     public void Do(PlaceAction action)
     {
@@ -54,7 +61,11 @@ internal sealed class PositionWindow : ToolWindow
 
     public override void OnClose() => gizmo.End();
 
-    protected override void OnPostDraw() => gizmo.Draw();
+    protected override void OnPostDraw()
+    {
+        gizmo.Who = Who;
+        gizmo.Draw();
+    }
 
     protected override void DrawContent()
     {
@@ -73,16 +84,17 @@ internal sealed class PositionWindow : ToolWindow
         Do(PlaceButtons.Draw(Places));
     }
 
-    /// <summary>In GPose: who the gizmo is on.</summary>
+    /// <summary>With several to move: who the gizmo is on.</summary>
     private void DrawGroup()
     {
         var names = director.MoveNames;
         if (Who >= names.Count)
             Who = 0;
-        Ui.HintWrapped("Drag the arrows on a character to move, the ring to turn. The last choice in the list moves everyone together.");
+        Ui.HintWrapped(director.InGPose ? "Drag the arrows on a character to move, the ring to turn. Both or Everyone in the list moves them together."
+            : "Drag the arrows on a partner to move, the ring to turn. In an animation you can move yourself too, and Both or Everyone moves you together.");
         ImGui.Spacing();
         ImGui.SetNextItemWidth(-1);
-        if (!ImGui.BeginCombo("##who", names[Who]))
+        if (names.Count == 0 || !ImGui.BeginCombo("##who", names[Who]))
             return;
         for (var i = 0; i < names.Count; i++)
             if (ImGui.Selectable($"{names[i]}##{i}", i == Who))

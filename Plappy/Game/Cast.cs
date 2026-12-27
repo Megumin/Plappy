@@ -1,5 +1,7 @@
+using System.Numerics;
 using Dalamud.Plugin.Services;
 using FFXIVClientStructs.FFXIV.Client.Game.Character;
+using FFXIVClientStructs.FFXIV.Common.Component.BGCollision;
 using Plappy.Library;
 
 namespace Plappy.Game;
@@ -21,7 +23,7 @@ internal enum CastStage
     Failed,
 }
 
-/// <summary>A partner Plappy added to GPose.</summary>
+/// <summary>A partner Plappy added, in GPose or outside it.</summary>
 internal class CastActor(int id, CastSource source, string name, string label)
 {
     public int Id { get; } = id;
@@ -55,10 +57,11 @@ internal class CastActor(int id, CastSource source, string name, string label)
 }
 
 /// <summary>
-/// The partners Plappy added to GPose, for as long as it lasts: copies of someone there, the user's presets, and MCDF files. Each is made, drawn
-/// and dressed a few steps a tick, and what was put on it is remembered for it alone, to be taken back as it goes. A copy stays tied to who it was
-/// copied from: Penumbra, Glamourer and Customize+ take it for them, so it looks the same at no cost, until it needs something of its own. The
-/// preset part is Instant Edit's <c>PartnerService</c>, the MCDF part Instant Pose's <c>ActorSpawns</c>. Framework thread only.
+/// The partners Plappy added: copies of someone there, the user's presets, and MCDF files. They are for where they were added, in GPose or outside
+/// it, and go as that changes. Each is made, drawn and dressed a few steps a tick, and what was put on it is remembered for it alone, to be taken
+/// back as it goes. A copy stays tied to who it was copied from: Penumbra, Glamourer and Customize+ take it for them, so it looks the same at no
+/// cost, until it needs something of its own. The preset part is Instant Edit's <c>PartnerService</c>, the MCDF part Instant Pose's
+/// <c>ActorSpawns</c>. Framework thread only.
 /// </summary>
 internal sealed unsafe class Cast(Configuration config, PresetBook presets, PartnerSpawner spawner, PenumbraLink penumbra, ModLibrary mods, GlamourerLink glamourer, SizesLink sizes,
     ActorPlayer player, IObjectTable objects, IClientState client, IPluginLog log) : IDisposable
@@ -67,6 +70,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     {
         // The actor it is a copy of, or that a preset or an MCDF is made from.
         public (int Index, nint Address) Original;
+        // Whether it was added in GPose.
+        public bool Posed;
         // For a copy: a design to wear, or none.
         public Guid Design;
         public Task<Dictionary<string, string>>? Wardrobe;
@@ -104,6 +109,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     public const long BodyWait = 3000;
     private const long DrawWait = 1000, DrawLimit = 10_000, LookLimit = 15_000, WardrobeLimit = 30_000, ReadLimit = 180_000;
     private const int FirstGPose = 200, GPoseActors = 40;
+    // Outside GPose, how far from you a partner is put, and how far up and down the ground is looked for there.
+    private const float Beside = 1, Step = 1.5f;
 
     // Names the game would allow a player (two letters at least in each): Glamourer knows nobody by another.
     private static readonly string[] Names = ["Plappy One", "Plappy Two", "Plappy Three", "Plappy Four", "Plappy Five"];
@@ -143,7 +150,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     private Member? At(int index) => index < 0 ? null : members.Find(member => member.Index == index && spawner.At(index) is var actor && actor != null && (nint)actor == member.Address);
 
     /// <summary>
-    /// The actor a new partner is made from: <paramref name="you"/>, or for a copy of your target that one (its GPose copy), and you without
+    /// The actor a new partner is made from: <paramref name="you"/>, or for a copy of your target that one (in GPose its copy), and you without
     /// one. A partner of Plappy's own that was copied from someone stands for them.
     /// </summary>
     public int From(CastSource source, int you, int target) =>
@@ -190,20 +197,27 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
                 return new Refusal(unfit, Cause.Flaw);
             if (!names.Add(preset.Name))
                 return new Refusal($"{preset.Name} can take one role only.", Cause.Flaw);
-            if (members.Exists(member => !Goes(member) && Same(member.Name)) || Enumerable.Range(FirstGPose, GPoseActors).Any(index => !Goes(At(index)) && Same(objects[index]?.Name.TextValue)))
+            if (members.Exists(member => !Goes(member) && Same(member.Name)) || Around.Any(index => !Goes(At(index)) && Same(objects[index]?.Name.TextValue)))
                 return new Refusal(Taken(preset), Cause.User);
 
             bool Same(string? name) => string.Equals(name, preset.Name, StringComparison.OrdinalIgnoreCase);
         }
         if (ActorPlayer.Skeleton(player.At(you)) == null)
             return new Refusal("Your character isn't here yet.", Cause.Passing);
+        if (PartnerSpawner.Crowded(player.At(you)))
+            return new Refusal(Crowded, Cause.Passing);
         return members.Count(member => !Goes(member)) + added.Count > CastPlan.MostNew ? new Refusal(TooMany, Cause.User) : null;
     }
 
     private static readonly string TooMany = $"Plappy can add {CastPlan.MostNew} partners at most.";
+    private const string Crowded = "It is too crowded here for another partner.";
     private const string OnlyAdults = "The partner can only be copied from an adult player character.";
 
-    private static string Taken(PartnerPreset preset) => $"{preset.Name} is already in GPose. Pick them from the list.";
+    private string Taken(PartnerPreset preset) => $"{preset.Name} is already {(client.IsGPosing ? "in GPose" : "here")}. Pick them from the list.";
+
+    // Who may have a partner's name. Outside GPose also the players around: an assignment for the name would go on them too.
+    private IEnumerable<int> Around => (client.IsGPosing ? Enumerable.Range(FirstGPose, GPoseActors) : Enumerable.Range(0, FirstGPose + GPoseActors))
+        .Where(index => !spawner.Goes(index));
 
     /// <summary>Why nobody can be called what a preset is, or null.</summary>
     private string? Unfit(PartnerPreset preset) => PartnerPreset.Problem(preset.Name, [], preset.Id, objects.LocalPlayer?.Name.TextValue) is { } unfit ? $"{preset.Name}: {unfit}" : null;
@@ -213,7 +227,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         : source.Kind == CastKind.Mcdf && !File.Exists(source.File) ? "The MCDF file isn't there any more." : null;
 
     /// <summary>
-    /// Adds a partner, who is ready some frames later. <paramref name="you"/>: your GPose copy's index. <paramref name="target"/>: the GPose
+    /// Adds a partner, who is ready some frames later. <paramref name="you"/>: your index, in GPose your copy's. <paramref name="target"/>: the
     /// target's, or -1. The partner, or why there is none.
     /// </summary>
     public (CastActor? Actor, string? Problem) Add(CastSource source, int you, int target)
@@ -227,6 +241,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
             return (null, "Penumbra isn't running.");
         if (ActorPlayer.Skeleton(player.At(you)) == null)
             return (null, "Your character isn't here yet.");
+        if (PartnerSpawner.Crowded(player.At(you)))
+            return (null, Crowded);
         var name = Names.FirstOrDefault(name => !Here(name));
         if (members.Count >= CastPlan.MostNew || name == null)
             return (null, TooMany);
@@ -254,7 +270,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
                 label = from == you ? "Copy of you" : $"Copy of {objects[from]?.Name.TextValue}";
                 break;
         }
-        var made = new Member(++lastId, source, name, Unlike(label)) { Preset = preset, Original = (from, objects.GetObjectAddress(from)) };
+        var made = new Member(++lastId, source, name, Unlike(label)) { Preset = preset, Original = (from, objects.GetObjectAddress(from)), Posed = client.IsGPosing };
         members.Add(made);
         if (source.Kind == CastKind.Mcdf)
         {
@@ -286,7 +302,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
 
     /// <summary>Whether someone in the scene but the actor at <paramref name="except"/> has the name, whoever added them, or a partner still to come.</summary>
     private bool Here(string name, int except = -1) => members.Exists(member => string.Equals(member.Name, name, StringComparison.OrdinalIgnoreCase)) ||
-        Enumerable.Range(FirstGPose, GPoseActors).Any(index => index != except && string.Equals(objects[index]?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase));
+        Around.Any(index => index != except && string.Equals(objects[index]?.Name.TextValue, name, StringComparison.OrdinalIgnoreCase));
 
     private string Unlike(string label)
     {
@@ -309,6 +325,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         if (index < 0)
             return "A partner couldn't be spawned: there is no room for another actor.";
         (member.Index, member.Address) = (index, (nint)spawner.At(index));
+        if (!member.Posed)
+            Bring(member);
         Begin(member, CastStage.Waiting);
         if (member.Copies)
         {
@@ -328,6 +346,25 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         return null;
     }
 
+    /// <summary>
+    /// Outside GPose, puts a partner in front of you, facing you, on the ground there; the next ones a little further round. There is nobody to
+    /// put next to you in GPose: there they begin on the spot of who they are made from.
+    /// </summary>
+    public void Bring(CastActor actor)
+    {
+        var you = player.At(0);
+        var partner = player.At(actor.Index);
+        if (you == null || partner == null || client.IsGPosing || At(actor.Index) != actor)
+            return;
+        var place = Math.Max(0, members.FindIndex(member => member == actor));
+        // Ahead, then by turns 45 degrees to the one side and the other.
+        var yaw = you->GameObject.Rotation + (place + 1) / 2 * (place % 2 == 0 ? -1 : 1) * MathF.PI / 4;
+        var at = (Vector3)you->GameObject.Position + new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw)) * Beside;
+        if (BGCollisionModule.RaycastMaterialFilter(at + Vector3.UnitY * Step, -Vector3.UnitY, out var ground, 2 * Step))
+            at.Y = ground.Point.Y;
+        PartnerSpawner.Move(partner, at, MathF.IEEERemainder(yaw + MathF.PI, MathF.Tau));
+    }
+
     /// <summary>Whether an actor is drawn with the body Glamourer has for them: one from a look put on just now may still be on its way.</summary>
     public bool Settled(int index) => ActorPlayer.Skeleton(player.At(index)) != null && ActorPlayer.Settled(player.At(index), glamourer.Body(index));
 
@@ -342,7 +379,10 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
             () => penumbra.Assign(member.Index, collection) == AssignAnswer.Done);
     }
 
-    /// <summary>Every framework tick, also while nothing plays: moves each partner a step on, and removes them all once GPose is over.</summary>
+    /// <summary>
+    /// Every framework tick, also while nothing plays: moves each partner a step on, and removes them all once GPose begins or is over, and
+    /// outside it as you leave the zone.
+    /// </summary>
     public void Tick(long now)
     {
         if (starts != penumbra.Starts)
@@ -359,9 +399,10 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
             if (all.Length > 0)
                 news = $"{string.Join(" and ", all.Select(lost => lost.Label))} {(all.Length > 1 ? "were" : "was")} removed: Penumbra was reloaded.";
         }
+        spawner.Tick();
         if (members.Count == 0)
             return;
-        if (!client.IsGPosing)
+        if (members.Exists(member => member.Posed != client.IsGPosing) || !client.IsGPosing && spawner.Leaving)
         {
             Clear();
             return;

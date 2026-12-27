@@ -82,6 +82,8 @@ internal sealed partial class LibraryWindow
         DpsPlan? plan;
         using (Card.Open("Roles", FontAwesomeIcon.Heart))
         {
+            if (!inGPose())
+                DrawWith(animation);
             var widest = 0f;
             for (var i = 0; i < animation.Roles.Count; i++)
                 widest = Math.Max(widest, ImGui.CalcTextSize(RoleName(animation.Roles[i], i)).X);
@@ -95,7 +97,7 @@ internal sealed partial class LibraryWindow
             DrawFacing(animation);
             DrawDps(animation, plan);
             DrawSaved(animation);
-            if (inGPose())
+            if (Casting)
                 DrawPlaces(animation);
         }
         ImGui.Spacing();
@@ -115,18 +117,33 @@ internal sealed partial class LibraryWindow
         }
     }
 
+    /// <summary>Outside GPose: whether you play it with people, or with partners only you see.</summary>
+    private void DrawWith(PairAnimation animation)
+    {
+        if (Chip.Draw("With people", "With people", !onScreen, icon: FontAwesomeIcon.UserFriends))
+            onScreen = false;
+        Ui.Tooltip("Someone connected in Slappy & Grabby takes each other role. Everyone in it sees it.");
+        ImGui.SameLine(0, 4 * Theme.Current.Metrics.Scale);
+        if (Chip.Draw("On my screen", "On my screen", onScreen, icon: FontAwesomeIcon.UserPlus))
+            onScreen = true;
+        Ui.Tooltip("Plappy adds the partners, and only you see them. You play your role for real.");
+        ImGui.Spacing();
+        // The rows below go by it already.
+        CheckPicks(animation);
+    }
+
     /// <summary>One person: who they are, the slider that gives them their role, and the emote of that role.</summary>
     private void DrawRow(PairAnimation animation, int row, float room)
     {
         ImGui.PushID(row);
         var role = seats[row];
         ImGui.SetNextItemWidth(-room);
-        if (inGPose())
+        if (Casting)
             DrawPick(role);
         else
             DrawPartner(role);
         RoleSliders.Name(RoleName(animation.Roles[role], role), RoleColours[role % RoleColours.Length], room);
-        if (RoleSliders.Draw("##role", seats, row, RoleColours, inGPose() ? picks[role] is CastPick.You : role == myRole, out var to))
+        if (RoleSliders.Draw("##role", seats, row, RoleColours, Casting ? picks[role] is CastPick.You : role == myRole, out var to))
             Seat(row, to);
         role = seats[row];
         if (animation.Roles[role].Variants.Count > 1)
@@ -145,7 +162,7 @@ internal sealed partial class LibraryWindow
             return;
         myRole = seats[Array.IndexOf(before, myRole)];
         partners = seats.Carry(before, partners);
-        // Only there in GPose.
+        // Only there with a cast.
         if (picks.Length > 0)
             picks = seats.Carry(before, picks);
     }
@@ -212,8 +229,8 @@ internal sealed partial class LibraryWindow
 
     private static string RoleName(AnimRole role, int index) => role.Name.Length > 0 ? role.Name : $"Role {index + 1}";
 
-    /// <summary>What the big play button asks for: in GPose everyone who is picked, else you with those picked for the other roles.</summary>
-    private PlayRequest Request(PairAnimation animation) => new(animation.Id, myRole, partners, inGPose() ? picks : null);
+    /// <summary>What the big play button asks for: with a cast everyone who is picked, else you with those picked for the other roles.</summary>
+    private PlayRequest Request(PairAnimation animation) => new(animation.Id, myRole, partners, Casting ? picks : null) { World = Casting && !inGPose() };
 
     /// <summary>The same for you alone.</summary>
     private PlayRequest Alone(PairAnimation animation) => new(animation.Id, myRole, new string?[partners.Length], null);
@@ -278,12 +295,13 @@ internal sealed partial class LibraryWindow
         var complete = animation.Roles.Count > 0 && animation.Roles.All(role => role.Key.Length > 0 && role.Mod.Length > 0);
         // Both are null for a moment, while the clips are being read.
         var known = plan != null && wires.Placed(animation) != null;
-        if (inGPose())
+        if (Casting)
         {
             var problem = CastPlan.Problem(picks);
             if (BigButton.Draw("##gpose", "Play here", FontAwesomeIcon.Play, complete && !busy && known && problem == null, -1))
                 Began(starter.Play(request with { Picks = [.. picks] }));
-            Ui.Tooltip(problem ?? "Plays on whoever is picked for each role. Partners Plappy adds stay until you remove them or leave GPose.");
+            Ui.Tooltip(problem ?? (inGPose() ? "Plays on whoever is picked for each role. Partners Plappy adds stay until you remove them or leave GPose."
+                : "Plays on you and partners only you see. Partners it adds leave when it ends."));
             DrawQueueRow(animation, request, complete && problem == null, problem ?? "Adds it for everyone who is picked, after what is queued.");
             DrawCast();
         }
@@ -321,7 +339,7 @@ internal sealed partial class LibraryWindow
     }
 
     /// <summary>The role of each person in the order of the rows, you first: the order a saved playlist is loaded for.</summary>
-    private int[] SeatsYouFirst() => [.. Enumerable.Range(0, seats.Count).Select(row => seats[row]).OrderBy(role => (inGPose() ? picks[role] is CastPick.You : role == myRole) ? 0 : 1)];
+    private int[] SeatsYouFirst() => [.. Enumerable.Range(0, seats.Count).Select(row => seats[row]).OrderBy(role => (Casting && picks.Length == seats.Count ? picks[role] is CastPick.You : role == myRole) ? 0 : 1)];
 
     /// <summary>Queues a saved playlist for whoever is picked now.</summary>
     private void Queue(Playlist list)
@@ -332,10 +350,10 @@ internal sealed partial class LibraryWindow
             note = mods.Problem ?? "Your mods are still being looked through.";
             return;
         }
-        if (inGPose())
+        if (Casting)
         {
             // Without a picked animation nobody is picked either.
-            note = queue.Load(list, [], picks.Length > 0 && picks.Length == seats.Count ? [.. SeatsYouFirst().Select(role => picks[role])] : [new CastPick.You()]) ?? string.Empty;
+            note = queue.Load(list, [], picks.Length > 0 && picks.Length == seats.Count ? [.. SeatsYouFirst().Select(role => picks[role])] : [new CastPick.You()], !inGPose()) ?? string.Empty;
             return;
         }
         List<string> others = [.. SeatsYouFirst().Skip(1).Select(role => slappy.Peers.FirstOrDefault(peer => peer.Uid == partners[role])).Where(CanQueue).Select(peer => peer!.Uid)];

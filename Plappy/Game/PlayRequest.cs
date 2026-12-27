@@ -4,18 +4,24 @@ namespace Plappy.Game;
 
 /// <summary>
 /// A play button's press, to be done now or later: the animation, your role, who takes the others by their ids in Slappy (null for yours, and
-/// for all when you play alone), and in GPose who is picked for every role. No game access: the offline tests compile this file.
+/// for all when you play alone), and with a cast who is picked for every role. No game access: the offline tests compile this file.
 /// </summary>
 internal sealed record PlayRequest(string AnimationId, int MyRole, string?[] Partners, CastPick[]? Picks)
 {
     /// <summary>Whom a copy of your target is of, settled when it was asked for; -1 for you. Null goes by whoever is the target as it starts.</summary>
     public (int Index, nint Address)? Target { get; init; }
 
+    /// <summary>Whether the picks are for outside GPose, where they are you and partners only this screen shows.</summary>
+    public bool World { get; init; }
+
+    /// <summary>Whether it is for GPose.</summary>
+    public bool Posed => Picks != null && !World;
+
     public bool Shared => Picks == null && Partners.Any(uid => uid != null);
 
     public bool CopiesTarget => Picks?.Any(pick => pick is CastPick.New { Source.Kind: CastKind.Target }) == true;
 
-    /// <summary>Whether it is for someone in the scene, who is gone once GPose ends.</summary>
+    /// <summary>Whether it is for someone who is there now, and gone once GPose ends, or outside it once that begins.</summary>
     public bool InScene => Picks?.Any(pick => pick is CastPick.Actor) == true || Target is { Index: >= 0 };
 }
 
