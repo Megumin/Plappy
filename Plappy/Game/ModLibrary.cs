@@ -53,6 +53,9 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
 
     public ModData? Mod(string folder) => mods.GetValueOrDefault(folder);
 
+    /// <summary>The folders of Penumbra's mod list that have animations somewhere inside, each before what is in it.</summary>
+    public IReadOnlyList<string> Folders { get; private set; } = [];
+
     /// <summary>
     /// Whether what isn't here is gone. Not before the first scan is through, after one that failed, nor while another is due: the last one may
     /// have come upon a mod that was just being replaced.
@@ -75,10 +78,10 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
             return;
         }
         Problem = null;
-        var (mine, folders) = (++generation, config.PartnerFolders);
+        var (mine, folders, chosen) = (++generation, config.PartnerFolders, new Dictionary<string, int>(config.FolderPeople));
         scan = Task.Run(async () =>
         {
-            try { await Scan(root, folders, mine).ConfigureAwait(false); }
+            try { await Scan(root, folders, chosen, mine).ConfigureAwait(false); }
             catch (Exception e) when (!stop.IsCancellationRequested)
             {
                 log.Error(e, "Could not look through the mods.");
@@ -185,7 +188,7 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { return null; }
     }
 
-    private async Task Scan(string root, string folders, int mine)
+    private async Task Scan(string root, string folders, Dictionary<string, int> chosen, int mine)
     {
         var read = new Dictionary<string, ModData>(StringComparer.OrdinalIgnoreCase);
         var found = new List<PairAnimation>();
@@ -219,7 +222,7 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
                 stop.Token.ThrowIfCancellationRequested();
                 var place = known.GetValueOrDefault(mod.Folder);
                 words[mod.Folder] = ModWords.Of(mod, place);
-                try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders), file => Motion(Path.Combine(root, mod.Folder, file)))); }
+                try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders, chosen), file => Motion(Path.Combine(root, mod.Folder, file)))); }
                 catch (Exception e) { log.Warning(e, $"Skipped {mod.Folder}."); }
             }
             RoleGuess.Match(found);
@@ -230,11 +233,18 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
                 return;
             mods = read;
             places = known;
+            Folders = [.. known.Values.SelectMany(Above).Distinct().OrderBy(path => path.Replace('/', '\u0001'), StringComparer.OrdinalIgnoreCase)];
             skeletons = bones;
             sizes = null;
             log.Information($"Found {found.Count} animations in {read.Count} mods.");
             Scanned?.Invoke(found, words);
         }).WaitAsync(stop.Token).ConfigureAwait(false);
+    }
+
+    private static IEnumerable<string> Above(string place)
+    {
+        for (var at = place.IndexOf('/'); at > 0; at = place.IndexOf('/', at + 1))
+            yield return place[..at];
     }
 
     private static Dictionary<long, List<string>> Sizes(string root, Dictionary<string, ModData> mods)

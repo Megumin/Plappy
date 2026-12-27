@@ -41,6 +41,12 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The folders in Penumbra's mod list with partner animations, commas between them, a # where the number of people is.</summary>
     public string PartnerFolders { get; set; } = Library.PeopleHint.Default;
 
+    /// <summary>
+    /// What the user said folders of Penumbra's mod list hold, by their path: 1 one person, 0 partners, 2 and up that many. A folder that
+    /// isn't here goes by <see cref="PartnerFolders"/>.
+    /// </summary>
+    public Dictionary<string, int> FolderPeople { get; set; } = [];
+
     /// <summary>How far the panel's pad, lever and dial move and turn: 1 is their usual.</summary>
     public float MoveSensitivity { get; set; } = 1;
 

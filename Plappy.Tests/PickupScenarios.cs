@@ -37,6 +37,12 @@ internal static class PickupScenarios
         Same(new PeopleHint(true, 0), PeopleHint.Of("Poses/Couples (new)/Hug", "#P, Couples"), "a folder of the user's own, without a number");
         Same(new PeopleHint(true, 4), PeopleHint.Of("Poses/Group of 4/Hug", "Couples, Group of #"), "or with one");
 
+        var chosen = new Dictionary<string, int> { ["Idles"] = 1, ["Sex"] = 0 };
+        Same(new PeopleHint(false, 0), PeopleHint.Of("Idles/Standing/Hug", PeopleHint.Default, chosen), "a folder the user said is for one, and what's inside");
+        Same(new PeopleHint(true, 3), PeopleHint.Of("Sex/3P/Hug", PeopleHint.Default, chosen), "a folder further in counts more");
+        Same(new PeopleHint(true, 0), PeopleHint.Of("Sex/Hug", "", chosen), "partners, without a number");
+        Same(null, PeopleHint.Of("Other/Idles/Hug", PeopleHint.Default, chosen), "the path from the top, not the name");
+
         var dance = Named("Hips", $"{Pap("emote/dance01", "a.pap")}, {Pap("emote/dance02", "b.pap")}");
         Check(RoleGuess.Find(dance) is [{ Paired: false, Roles.Count: 1 }, { Paired: false, Roles.Count: 1 }], "a solo dance on two emotes stays under the others");
         Same("Role 1=dance01 + Role 2=dance02", Said(RoleGuess.Find(dance, Two)), "in a folder for two it is one for two");

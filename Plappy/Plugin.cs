@@ -77,7 +77,7 @@ public sealed class Plugin : IDalamudPlugin
 
         host = new LinkUiHost(pi, log, new LinkUiOptions(Accent, FontAwesomeIcon.UserFriends));
         Hearts.Load(textures);
-        settings = new SettingsWindow(config, Save, mods.Changed, glamourer, slappy, heels,
+        settings = new SettingsWindow(config, Save, mods.Changed, () => mods.Folders, glamourer, slappy, heels,
             new PresetEditor(presets, cast, penumbra, glamourer, sizes, () => objects.LocalPlayer?.Name.TextValue));
         position = new PositionWindow(director);
         var changelog = new ChangelogWindow();

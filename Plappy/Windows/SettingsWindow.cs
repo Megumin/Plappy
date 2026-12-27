@@ -3,6 +3,7 @@ using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using LinkUi;
 using Plappy.Game;
+using Plappy.Library;
 using Plappy.Windows.Fancy;
 
 namespace Plappy.Windows;
@@ -11,6 +12,7 @@ internal sealed class SettingsWindow : ToolWindow
 {
     private readonly Configuration config;
     private readonly Action save, rescan;
+    private readonly Func<IReadOnlyList<string>> modFolders;
     private readonly GlamourerLink glamourer;
     private readonly SlappyLink slappy;
     private readonly HeelsLink heels;
@@ -18,10 +20,11 @@ internal sealed class SettingsWindow : ToolWindow
     private List<(Guid Id, string Name)> designs = [];
     private string search = string.Empty;
 
-    public SettingsWindow(Configuration config, Action save, Action rescan, GlamourerLink glamourer, SlappyLink slappy, HeelsLink heels, PresetEditor presets)
+    public SettingsWindow(Configuration config, Action save, Action rescan, Func<IReadOnlyList<string>> modFolders, GlamourerLink glamourer, SlappyLink slappy, HeelsLink heels, PresetEditor presets)
         : base("Plappy settings###plappy-settings")
     {
-        (this.config, this.save, this.rescan, this.glamourer, this.slappy, this.heels, this.presets) = (config, save, rescan, glamourer, slappy, heels, presets);
+        (this.config, this.save, this.rescan, this.modFolders) = (config, save, rescan, modFolders);
+        (this.glamourer, this.slappy, this.heels, this.presets) = (glamourer, slappy, heels, presets);
         Size = new Vector2(440, 440);
         SizeCondition = ImGuiCond.FirstUseEver;
     }
@@ -80,6 +83,69 @@ internal sealed class SettingsWindow : ToolWindow
             save();
             rescan();
         }
+        DrawFolders();
+    }
+
+    private static readonly int[] FolderValues = [1, 0, 2, 3, 4, 5, 6];
+    private static readonly string[] FolderNames = ["One person", "Partners", "2 people", "3 people", "4 people", "5 people", "6 people"];
+
+    private void DrawFolders()
+    {
+        if (!ImGui.TreeNode("Each folder##folders"))
+            return;
+        // Also those that something was said about and that are gone, or aren't read yet.
+        var shown = modFolders().Union(config.FolderPeople.Keys).OrderBy(path => path.Replace('/', '\u0001'), StringComparer.OrdinalIgnoreCase).ToList();
+        if (shown.Count == 0)
+            Ui.Hint("No folders with animations in Penumbra's mod list.");
+        var scale = Theme.Current.Metrics.Scale;
+        var width = 180 * scale;
+        foreach (var path in shown)
+        {
+            var indent = path.Count(c => c == '/') * 14 * scale;
+            if (indent > 0)
+                ImGui.Indent(indent);
+            ImGui.AlignTextToFramePadding();
+            ImGui.TextUnformatted(path[(path.LastIndexOf('/') + 1)..]);
+            Ui.Tooltip(path);
+            if (indent > 0)
+                ImGui.Unindent(indent);
+            ImGui.SameLine();
+            ImGui.SetCursorPosX(ImGui.GetCursorPosX() + Math.Max(0, ImGui.GetContentRegionAvail().X - width));
+            ImGui.SetNextItemWidth(width);
+            var said = config.FolderPeople.TryGetValue(path, out var people);
+            var shownAs = said ? FolderNames[Math.Max(0, Array.IndexOf(FolderValues, people))] : Automatic(path);
+            if (!ImGui.BeginCombo($"##folder-{path}", shownAs))
+                continue;
+            if (ImGui.Selectable(Automatic(path), !said) && config.FolderPeople.Remove(path))
+                Changed();
+            for (var i = 0; i < FolderValues.Length; i++)
+                if (ImGui.Selectable(FolderNames[i], said && people == FolderValues[i]))
+                {
+                    config.FolderPeople[path] = FolderValues[i];
+                    Changed();
+                }
+            ImGui.EndCombo();
+        }
+        ImGui.TreePop();
+
+        void Changed()
+        {
+            save();
+            rescan();
+        }
+    }
+
+    /// <summary>What a folder holds when nothing is said about it itself: by its name, a folder it is in, or else each mod's own name.</summary>
+    private string Automatic(string path)
+    {
+        var others = config.FolderPeople.Where(pair => pair.Key != path).ToDictionary();
+        return PeopleHint.Of($"{path}/mod", config.PartnerFolders, others) switch
+        {
+            null => "Auto: by mod names",
+            { Paired: false } => "Auto: one person",
+            { People: 0 } => "Auto: partners",
+            var hint => $"Auto: {hint.People} people",
+        };
     }
 
     private void DrawPreviews()
