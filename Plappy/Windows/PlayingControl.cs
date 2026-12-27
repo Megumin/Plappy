@@ -39,8 +39,12 @@ internal sealed class PlayingControl
     // Whether what is held was for the animation before, and has to be let go first.
     private bool spent;
 
-    public PlayingControl(Director director, SlappyPanel slappy, PictureJob job, PositionWindow position, QueueControl queue)
+    private readonly Configuration config;
+    private readonly Action save;
+
+    public PlayingControl(Configuration config, Action save, Director director, SlappyPanel slappy, PictureJob job, PositionWindow position, QueueControl queue)
     {
+        (this.config, this.save) = (config, save);
         (this.director, this.slappy, this.job, this.position, this.queue) = (director, slappy, job, position, queue);
         State = new PlayingState { MinSpeed = Director.MinSpeed, MaxSpeed = Director.MaxSpeed, Queue = queue.State };
         Panel = new PlayingWindow("Plappy: now playing###plappy-playing", LibraryWindow.Id, State, Curtain, Act);
@@ -122,6 +126,10 @@ internal sealed class PlayingControl
         if (did.Handles)
             position.Toggle();
         position.Do(did.Place);
+        if (did.Sensitivity is { } sensitivity)
+            config.MoveSensitivity = sensitivity;
+        if (did.SensitivitySet)
+            save();
         if (did.Dps is var (giver, receiver, spot))
             (State.Slappy.Refused, refused) = (slappy.Toggle(giver, receiver, spot), Environment.TickCount64);
         if (did.DpsSpeed is { } pace)
@@ -151,8 +159,8 @@ internal sealed class PlayingControl
         {
             castFor = (director.Title, director.People.Count, group);
             nextCast = Environment.TickCount64 + 1000;
-            State.Movable = group ? director.GroupNames : ["You"];
-            State.Cast = string.Join(", ", group ? State.Movable : director.People.Select(person => person.Name));
+            State.Movable = group ? director.MoveNames : ["You"];
+            State.Cast = string.Join(", ", group ? director.GroupNames : director.People.Select(person => person.Name));
         }
         if (position.Who >= State.Movable.Count)
             position.Who = 0;
@@ -167,6 +175,7 @@ internal sealed class PlayingControl
             (State.Title, State.Cast, State.Status, State.StatusIsProblem) = (starting.Title, string.Empty, string.Empty, false);
         }
         State.Who = group ? position.Who : 0;
+        State.Sensitivity = config.MoveSensitivity;
         State.MoveProblem = director.MoveProblem;
         State.Places = position.Places;
         State.Handles = position.IsOpen;
@@ -196,13 +205,13 @@ internal sealed class PlayingControl
         var still = did.Push == Vector2.Zero && did.Lift == 0 && did.Turn == 0;
         if (!still)
         {
-            var step = Pace * (ImGui.GetIO().KeyShift ? Slowly : 1) * Math.Min(ImGui.GetIO().DeltaTime, .1f);
+            var step = Pace * config.MoveSensitivity * (ImGui.GetIO().KeyShift ? Slowly : 1) * Math.Min(ImGui.GetIO().DeltaTime, .1f);
             var (across, up) = (did.Push * did.Push.Length(), did.Lift * MathF.Abs(did.Lift));
             at += (right * across.X + away * across.Y + Vector3.UnitY * up) * step;
             if (Vector3.Distance(at, drawn.At) is > Ahead and var far)
                 at = drawn.At + (at - drawn.At) * Ahead / far;
             // From above, clockwise is the other way than the game counts.
-            yaw = LineUp.Wrap(yaw - did.Turn);
+            yaw = LineUp.Wrap(yaw - did.Turn * config.MoveSensitivity);
         }
         held = (State.Who, at, yaw, director.PlayingId, director.Elapsed);
         if (still)

@@ -83,7 +83,7 @@ public sealed class Plugin : IDalamudPlugin
         var changelog = new ChangelogWindow();
         var control = new QueueControl(queue, playlists, store, director);
         var panel = new SlappyPanel(director, slappy);
-        playing = new PlayingControl(director, panel, job, position, control);
+        playing = new PlayingControl(config, Save, director,panel, job, position, control);
         library = new LibraryWindow(config, Save, settings, position, changelog, store, mods, director, cast, presets, slappy, penumbra, wires, pictures, job, playing, starter, control, playlists,
             () => client.IsGPosing, log);
         // The library first: it decides which of the two is open.

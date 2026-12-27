@@ -43,6 +43,9 @@ internal sealed class PlayingState
     /// <summary>Where that one looks on the screen from above, in radians clockwise from away from the camera.</summary>
     public float Facing { get; set; }
 
+    /// <summary>How far the pad, the lever and the dial move and turn: 1 is their usual.</summary>
+    public float Sensitivity { get; set; } = 1;
+
     /// <summary>Why nobody can be moved, or null.</summary>
     public string? MoveProblem { get; set; }
 
@@ -82,6 +85,10 @@ internal struct PlayingActions
 
     /// <summary>How far the dial went in this frame, in radians clockwise from above.</summary>
     public float Turn;
+
+    /// <summary>A new sensitivity, and whether it was let go or reset, to be kept.</summary>
+    public float? Sensitivity;
+    public bool SensitivitySet;
 
     public PlaceAction Place;
 

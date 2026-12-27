@@ -76,10 +76,10 @@ internal sealed class PositionWindow : ToolWindow
     /// <summary>In GPose: who the gizmo is on.</summary>
     private void DrawGroup()
     {
-        var names = director.GroupNames;
+        var names = director.MoveNames;
         if (Who >= names.Count)
             Who = 0;
-        Ui.HintWrapped("Drag the arrows on a character to move, the ring to turn. The first one takes everyone along.");
+        Ui.HintWrapped("Drag the arrows on a character to move, the ring to turn. The last choice in the list moves everyone together.");
         ImGui.Spacing();
         ImGui.SetNextItemWidth(-1);
         if (!ImGui.BeginCombo("##who", names[Who]))

@@ -41,6 +41,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>The folders in Penumbra's mod list with partner animations, commas between them, a # where the number of people is.</summary>
     public string PartnerFolders { get; set; } = Library.PeopleHint.Default;
 
+    /// <summary>How far the panel's pad, lever and dial move and turn: 1 is their usual.</summary>
+    public float MoveSensitivity { get; set; } = 1;
+
     public PartnerSource Partner { get; set; }
 
     /// <summary>The Glamourer design a spawned partner wears; empty for the look they were copied with.</summary>

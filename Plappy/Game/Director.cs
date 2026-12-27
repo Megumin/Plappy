@@ -1059,6 +1059,12 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             var character = player.At(person.Index);
             if (Stage.Place(character, out var theirs) is not { } here)
                 continue;
+            // Their spot is counted from the first, so it is made anew from where they were last put.
+            if (othersStay && person.Written is { } put)
+            {
+                person.Place = Placement.Between(anchor.At, anchor.Yaw, put.At, put.Yaw);
+                moved = true;
+            }
             var next = GroupPlace.Next(anchor, moved, new Standing(here, theirs), character->GameObject.DrawOffset, person.Written, person.Place);
             (person.Place, person.Written) = (next.Place, next.Written);
             if (!next.Moves)
@@ -1068,6 +1074,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 person.Before ??= ActorPlace.Of(character);
             PartnerSpawner.Move(character, next.Written.At, next.Written.Yaw);
         }
+        othersStay = false;
         return true;
     }
 

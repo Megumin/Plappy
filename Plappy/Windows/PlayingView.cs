@@ -272,7 +272,7 @@ internal sealed class PlayingView
                 did.Who = i;
             // By the name without the role before it.
             if (ImGui.IsItemHovered())
-                Ui.Tooltip(i == 0 ? "Moves everyone together." : $"Moves only {state.Movable[i][(state.Movable[i].LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.");
+                Ui.Tooltip(i == state.Movable.Count - 1 ? "Moves everyone together." : $"Moves only {state.Movable[i][(state.Movable[i].LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.");
             ImGui.PopID();
         }
 
@@ -299,12 +299,33 @@ internal sealed class PlayingView
         Ui.Tooltip("Handles in the world: arrows and a ring on whoever is picked here, to drag with the mouse.");
         ImGui.SetCursorScreenPos(at);
         ImGui.Dummy(new Vector2(1, pad));
+        DrawSensitivity(state, ref did);
 
         static void Tip(string text)
         {
             if (!ImGui.IsItemActive())
                 Ui.Tooltip(text);
         }
+    }
+
+    /// <summary>Under the pad, the lever and the dial: how far they go.</summary>
+    private static void DrawSensitivity(PlayingState state, ref PlayingActions did)
+    {
+        var start = ImGui.GetCursorScreenPos();
+        var available = ImGui.GetContentRegionAvail().X;
+        var widest = ImGui.CalcTextSize("200 %").X;
+        ImGui.SetNextItemWidth(available - widest - 6 * Theme.Current.Metrics.Scale);
+        var value = state.Sensitivity;
+        if (FancySlider.Draw("##sensitivity", ref value, .1f, 2, small: true))
+            did.Sensitivity = value;
+        // A right-click sets it too, and is never a release.
+        did.SensitivitySet = ImGui.IsItemDeactivated() || did.Sensitivity != null && !ImGui.IsItemActive();
+        if (!ImGui.IsItemActive())
+            Ui.Tooltip("How far the pad, the lever and the dial move and turn. Right-click for 100 %.");
+        var percent = FancySlider.Percent(value);
+        var middle = (ImGui.GetItemRectMin().Y + ImGui.GetItemRectMax().Y) / 2;
+        ImGui.GetWindowDrawList().AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round(middle - ImGui.GetTextLineHeight() / 2)),
+            ImGui.GetColorU32(Theme.Current.Palette.Muted), percent);
     }
 
     /// <summary>Minutes and seconds, made anew once a second.</summary>

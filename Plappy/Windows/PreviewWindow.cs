@@ -119,7 +119,7 @@ internal sealed class PreviewWindow : ToolWindow
     private void Fill(bool refused)
     {
         (state.Title, state.Cast, state.Elapsed) = ("Sample animation", "Role A: You, Role B: Sample One", 83);
-        state.Movable = ["Role A: You", "Role B: Sample One"];
+        state.Movable = ["Role A: You", "Role B: Sample One", "Both"];
         state.Places = new PlaceState(true, true, true, true);
         (state.Status, state.StatusIsProblem) = (refused ? "Sample One left." : string.Empty, refused);
         state.SpeedProblem = refused ? "Your partner's Plappy is too old for this." : null;
@@ -298,6 +298,7 @@ internal sealed class PreviewWindow : ToolWindow
         state.Elapsed += ImGui.GetIO().DeltaTime * state.Speed;
         state.Speed = did.Speed ?? state.Speed;
         state.Who = did.Who ?? state.Who;
+        state.Sensitivity = did.Sensitivity ?? state.Sensitivity;
         state.Handles ^= did.Handles;
         state.Facing += did.Turn;
         ActSlappy(did);

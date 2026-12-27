@@ -25,6 +25,8 @@ internal sealed unsafe partial class Director
     private (Vector3 At, float Yaw, Vector3 Offset, float Turn) movedTo;
     // In GPose: the animation as it plays there, the role of each of its people, and the spot of the first one's, whom the others are placed from.
     private (PairAnimation Animation, List<int> Order, Placement Anchor)? group;
+    // In GPose: the first was moved on their own, so the others stay where they are rather than go along.
+    private bool othersStay;
 
     private bool Joined => session is { Host: false } && stage != null;
 
@@ -40,22 +42,26 @@ internal sealed unsafe partial class Director
     public IReadOnlyList<string> GroupNames => Grouped && group is { } playing
         ? [.. stage!.People.Zip(playing.Order, (person, role) => $"{playing.Animation.Roles[role].Name}: {person.Name}")] : [];
 
+    /// <summary>Whom of them can be moved: each on their own, and after them all together.</summary>
+    public IReadOnlyList<string> MoveNames => GroupNames is { Count: > 1 } names ? [.. names, names.Count == 2 ? "Both" : "Everyone"] : GroupNames;
+
     /// <summary>Whether places are kept for the animation that plays in GPose.</summary>
     public bool HasSavedLineUp => group is { } playing && library.Note(playing.Animation.Id) is { Places.Count: > 0 };
 
-    /// <summary>Where one of them is drawn.</summary>
+    /// <summary>Where one of them is drawn; for all together, where the first is.</summary>
     public (Vector3 At, float Yaw)? DrawnInGroup(int who) =>
-        Grouped && who >= 0 && who < stage!.People.Count && Stage.Place(player.At(stage.People[who].Index), out var yaw) is { } at ? (at, yaw) : null;
+        Grouped && who >= 0 && who <= stage!.People.Count && Stage.Place(player.At(stage.People[who % stage.People.Count].Index), out var yaw) is { } at ? (at, yaw) : null;
 
     /// <summary>
-    /// Has one of them drawn there, as a posing plugin would. <see cref="Position"/> does the rest: the first takes the others along, and for
-    /// anyone else it is their spot from now on.
+    /// Has one of them drawn there, as a posing plugin would; for all together (the count of the people), the first. <see cref="Position"/> does
+    /// the rest: it is their spot from now on, and only all together takes the others along.
     /// </summary>
     public void MoveInGroup(int who, Vector3 at, float yaw)
     {
         if (DrawnInGroup(who) == null)
             return;
-        var actor = &player.At(stage!.People[who].Index)->GameObject;
+        othersStay = who == 0 && stage!.People.Count > 1;
+        var actor = &player.At(stage!.People[who % stage.People.Count].Index)->GameObject;
         // What lifts them where they are drawn, the height of their shoes as a rule, stays on: taken off for a frame, they would hop while
         // they are dragged, and the others with them.
         var stands = at - ((Vector3)actor->DrawObject->Object.Position - (Vector3)actor->Position);
