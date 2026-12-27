@@ -110,13 +110,13 @@ internal static class SlappyPanelScenarios
         slappy.DpsOn = false;
         Same("DPS is off in Slappy & Grabby.", panel.Toggle(0, 12, 0), "switched off");
         Check(panel is { Available: true, DpsOn: false, Problem: null }, "which the switch itself says");
-        slappy.CanDrive = false;
+        slappy.Loaded = false;
         slappy.Lives.Add((0, 12, 0, true));
         Same("Slappy & Grabby is missing or too old.", panel.Toggle(0, 12, 0), "an older Slappy");
         Check(panel is { Available: false, Problem: null, Running.Count: 0, Speed: 1, Hearts: 0 } && !panel.Press(2, 0, 12), "shows nothing");
         panel.SetSpeed(3);
         Same(1f, slappy.Pace, "and isn't told anything");
-        (slappy.DpsOn, slappy.CanDrive) = (true, true);
+        (slappy.DpsOn, slappy.Loaded) = (true, true);
 
         director.Stop();
         Same("Play an animation first.", panel.Toggle(0, 12, 0), "after the end");

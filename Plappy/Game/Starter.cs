@@ -8,10 +8,10 @@ internal sealed unsafe class Starter(Configuration config, LibraryStore library,
 {
     /// <summary>
     /// The DPS it is started with: the user's own, else what its clips look like; null while those are still being read. Nothing is picked for
-    /// someone who has DPS off, or a Slappy too old for it.
+    /// someone who has DPS off, or no Slappy.
     /// </summary>
     public DpsPlan? Plan(PairAnimation animation, PlayRequest request) => animation.DpsByHand ? new DpsPlan(animation.Dps, false)
-        : !config.AutoDps || animation.Roles.Count < 2 || (request.Picks != null ? !slappy.DpsOn : !slappy.DpsLive) ? new DpsPlan([], true)
+        : !config.AutoDps || animation.Roles.Count < 2 || !slappy.DpsOn ? new DpsPlan([], true)
         : Guess(animation, request) is { } links ? new DpsPlan(links, true) : null;
 
     /// <summary>What its clips look like, on the bodies of those who will play it as far as they are known; null while the clips are being read.</summary>

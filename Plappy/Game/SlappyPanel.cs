@@ -80,7 +80,7 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
     /// <summary>Sets Slappy's DPS speed, which everyone in one with you gets too.</summary>
     public void SetSpeed(float speed)
     {
-        if (slappy.CanDrive && slappy.SetDpsSpeed(speed))
+        if (slappy.Loaded && slappy.SetDpsSpeed(speed))
             Speed = Math.Clamp(speed, 0, 4);
     }
 
@@ -110,7 +110,7 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
     private void Read()
     {
         next = Now + Every;
-        (Available, DpsOn, Posed) = (slappy.Loaded && slappy.CanDrive, slappy.DpsOn, director.InGPose && !director.Aside);
+        (Available, DpsOn, Posed) = (slappy.Loaded, slappy.DpsOn, director.InGPose && !director.Aside);
         People = [.. director.People.Where(person => person.Index >= 0).OrderBy(person => person.Role).Select(person => new PanelPerson(person.Index, person.Name, person.You))];
         Problem = !Available || !DpsOn ? null
             : !director.Active ? "Play an animation first."

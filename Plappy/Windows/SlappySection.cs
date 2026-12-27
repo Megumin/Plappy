@@ -68,7 +68,7 @@ internal sealed class SlappySection
     private static void DrawStatus(SlappyState state, bool starting)
     {
         if (!state.Available)
-            Ui.Muted("Needs a newer Slappy & Grabby.");
+            Ui.Muted($"Needs Slappy & Grabby {Game.SlappyLink.Needs} or newer.");
         else if (state.Problem is { } problem)
         {
             if (starting)

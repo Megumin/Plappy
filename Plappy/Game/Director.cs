@@ -59,9 +59,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private LineUp? lineUp;
     private bool linedUp;
     private bool lineUpFailed;
-    // Whether Slappy's speed and its climax work on the actors while they are held. One that can't do that has them back instead (letGo).
-    private bool holdsPaced;
-    private bool letGo;
     private string sent = string.Empty;
     private (int Token, string[] Uids)? relay;
     private long relayUntil;
@@ -652,7 +649,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         lineUp = null;
         linedUp = false;
         lineUpFailed = false;
-        holdsPaced = letGo = false;
         (unsentSince, lostSince, askedLast) = (0, 0, -1);
         // Someone who joins is lined up from no offset, not from one they moved themselves by before.
         if (Joined)
@@ -899,12 +895,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         StartDps(on);
         if (carry.Asks(now) && carry.Next(DpsRuns(on), slappy.DpsSpeed(), now) is { } speed)
             slappy.SetDpsSpeed(speed);
-        // Held by an older Slappy, they would never go at the speed set there, nor through its climax. Letting go starts nothing over there, and a
-        // clip it starts over later, for a new DPS, goes back to the shared clock.
-        if (holdsPaced || letGo || !placed || dps.Count > 0 || now - startAt < HoldTime)
-            return;
-        letGo = true;
-        slappy.LetGo();
     }
 
     private void Hold(Stage on, long now)
@@ -921,18 +911,16 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         else
             (copies, nextCopies) = ([], 0);
-        holdsPaced = slappy.HoldPaced(indexes);
+        var held = slappy.Hold(indexes);
         // Not whoever is held but goes at their own speed: in another emote, from its first tick on, or a copy in GPose, whose clip nobody here sets.
         kept = startedOn ? on.Kept(kept) : [];
         // By the session, whose speed may have changed since the last tick: the clips get that one in this.
         var rate = (session?.Pace ?? pace).Rate;
         player.Time(kept, rate);
         // Also with it on the timelines: the game puts it on the clips from there, where Slappy would take it for their own speed.
-        Named = holdsPaced ? kept : [];
-        if (holdsPaced)
+        Named = held ? kept : [];
+        if (held)
             slappy.Pace(Named, rate);
-        else if (!letGo)
-            slappy.Hold(indexes);
     }
 
     /// <summary>Whether a DPS runs between two people of the animation.</summary>
@@ -1023,8 +1011,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return true;
         if (startedOn && !Wanted(you) && you.Detour == null)
             return false;
-        // Slappy holds the clip still at the height of its climax, and an older one while it lines you up for a DPS started by hand; afterwards
-        // this goes on.
+        // Slappy holds the clip still at the height of its climax; afterwards this goes on.
         if (startedOn && player.Frozen(you.Index))
             return true;
         var character = player.At(you.Index);
@@ -1358,7 +1345,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         }
         (LastEnding, Endings) = ((Run, problem ? Ended.Problem : over ? Ended.Over : Ended.Stopped, cause, status), Endings + 1);
         // Before its DPS end, and Slappy's speed with them.
-        carry.End(slappy.CanDrive ? slappy.DpsSpeed() : 1, follows, Now);
+        carry.End(slappy.Loaded ? slappy.DpsSpeed() : 1, follows, Now);
         NoLoop();
         var ending = stage;
         // Partners who stand already stay; one still on the way was wanted for this only.

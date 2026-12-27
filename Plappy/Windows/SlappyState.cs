@@ -30,8 +30,8 @@ internal sealed class SlappyState
     public float Speed { get; set; } = 1;
 
     /// <summary>
-    /// Which of Slappy's heart buttons can be pressed: bit 0 climax, 1 cum or squirt, 2 clean up, 3 push out. The climax is off for 15 seconds
-    /// after one.
+    /// Which of Slappy's heart buttons can be pressed: bit 0 climax, 1 cum or squirt, 2 clean up, 3 push out. The climax is off for a while
+    /// after your own.
     /// </summary>
     public int Hearts { get; set; }
 }

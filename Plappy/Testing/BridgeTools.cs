@@ -515,9 +515,7 @@ internal sealed unsafe class BridgeTools : IDisposable
         {
             problem,
             done,
-            calls = Slappy.Later.ToDictionary(call => call.Name, call => call.There),
-            canPace = Slappy.CanPace,
-            canDrive = Slappy.CanDrive,
+            current = Slappy.Loaded,
             rate = director.Speed,
             people = director.People.Select(person => new { name = person.Name, index = person.Index, named = director.Named.Contains(person.Index), paced = Slappy.Paced(person.Index), shows = player.Paced(person.Index) }),
             panel = new

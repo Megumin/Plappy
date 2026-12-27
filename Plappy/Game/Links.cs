@@ -25,8 +25,8 @@ internal sealed record Peer(string Uid, string Name, int Index, string Policy, b
 /// </summary>
 internal sealed class SlappyLink : IDisposable
 {
-    /// <summary>The first published Slappy with animation sync. An older one can't tell anyone that Plappy runs.</summary>
-    public const string Needs = "0.1.1874";
+    /// <summary>The oldest Slappy that Plappy works with, as told to the user. It goes by the calls that one has (<see cref="Loaded"/>).</summary>
+    public const string Needs = "0.1.1934";
 
     private const int Version = 1;
 
@@ -34,7 +34,6 @@ internal sealed class SlappyLink : IDisposable
     private readonly ICallGateSubscriber<int> version;
     private readonly ICallGateSubscriber<string> peers;
     private readonly ICallGateSubscriber<string[], int, string, string, string> send;
-    private readonly ICallGateSubscriber<int[], object> hold;
     private readonly ICallGateSubscriber<int[], object> holdPlace;
     private readonly ICallGateSubscriber<string, int, string, string, long, object> received;
     private readonly ICallGateSubscriber<bool> dpsOn;
@@ -43,7 +42,6 @@ internal sealed class SlappyLink : IDisposable
     private readonly ICallGateSubscriber<List<(int, int, int)>> posed;
     private readonly ICallGateSubscriber<int, int, int, bool> pose;
     private readonly ICallGateSubscriber<int, int, int, bool> unpose;
-    // Later ones, which an older Slappy hasn't got.
     private readonly ICallGateSubscriber<int[], float, object> pace;
     private readonly ICallGateSubscriber<int, bool> paced;
     private readonly ICallGateSubscriber<float> speed;
@@ -65,7 +63,6 @@ internal sealed class SlappyLink : IDisposable
         version = pi.GetIpcSubscriber<int>("GrabbySlappy.Anim.Version");
         peers = pi.GetIpcSubscriber<string>("GrabbySlappy.Anim.Peers");
         send = pi.GetIpcSubscriber<string[], int, string, string, string>("GrabbySlappy.Anim.Send");
-        hold = pi.GetIpcSubscriber<int[], object>("GrabbySlappy.Anim.Hold");
         holdPlace = pi.GetIpcSubscriber<int[], object>("GrabbySlappy.Anim.HoldPlace");
         dpsOn = pi.GetIpcSubscriber<bool>("GrabbySlappy.Dps.IsOn");
         dpsStart = pi.GetIpcSubscriber<int, int, bool, bool, string>("GrabbySlappy.Dps.Live.Start");
@@ -89,27 +86,17 @@ internal sealed class SlappyLink : IDisposable
         received.Subscribe(OnReceived);
     }
 
-    /// <summary>Whether a Slappy with animation sync is loaded.</summary>
+    /// <summary>Whether a Slappy that Plappy works with was loaded at the last <see cref="Tick"/>.</summary>
     public bool Ready { get; private set; }
 
-    /// <summary>Whether Slappy is loaded this very moment, not as of the last <see cref="Tick"/>: one loaded anew has forgotten every animation.</summary>
-    public bool Loaded => version.HasFunction;
+    /// <summary>
+    /// The same this very moment: one loaded anew has forgotten every animation. An older Slappy doesn't count; <c>Anim.HoldPlace</c> came
+    /// after the last one Plappy doesn't work with, together with every later call.
+    /// </summary>
+    public bool Loaded => version.HasFunction && holdPlace.HasAction;
 
-    /// <summary>Whether DPS is switched on in Slappy: enough for one in GPose.</summary>
+    /// <summary>Whether DPS is switched on in Slappy.</summary>
     public bool DpsOn { get; private set; }
-
-    /// <summary>Whether that Slappy can also start one between live players.</summary>
-    public bool DpsLive { get; private set; }
-
-    /// <summary>Whether that Slappy goes by the animation's speed and says when it sets a clip's itself (<see cref="Pace"/>, <see cref="Paced"/>).</summary>
-    public bool CanPace => pace.HasAction && paced.HasFunction;
-
-    /// <summary>Whether its DPS can be looked at and driven from here: the speed, what runs, and the heart.</summary>
-    public bool CanDrive => speed.HasFunction && setSpeed.HasFunction && live.HasFunction && end.HasFunction && heart.HasFunction && press.HasFunction;
-
-    /// <summary>Which of the later calls it has, by name, for the test tools.</summary>
-    public IEnumerable<(string Name, bool There)> Later => [("Anim.Pace", pace.HasAction), ("Anim.Paced", paced.HasFunction), ("Dps.Speed", speed.HasFunction), ("Dps.SetSpeed", setSpeed.HasFunction),
-        ("Dps.Live.Pairs", live.HasFunction), ("Dps.Live.End", end.HasFunction), ("Heart.State", heart.HasFunction), ("Heart.Press", press.HasFunction)];
 
     /// <summary>The user's own id at Slappy's relay; null while it isn't connected.</summary>
     public string? Self { get; private set; }
@@ -130,9 +117,8 @@ internal sealed class SlappyLink : IDisposable
         next = now + 1000;
         Asked++;
         // Asked first: without Slappy each call would throw.
-        Ready = version.HasFunction && Call(version.InvokeFunc, 0) == Version;
-        DpsOn = dpsOn.HasFunction && Call(dpsOn.InvokeFunc, false);
-        DpsLive = DpsOn && dpsStart.HasFunction;
+        Ready = Loaded && Call(version.InvokeFunc, 0) == Version;
+        DpsOn = Ready && Call(dpsOn.InvokeFunc, false);
         Self = null;
         Peers = [];
         if (!Ready)
@@ -155,45 +141,37 @@ internal sealed class SlappyLink : IDisposable
     public string? Send(string[] uids, int token, string title, string packet) =>
         Call(() => send.InvokeFunc(uids, token, title, packet), "Slappy & Grabby isn't running.") is { Length: > 0 } why ? why : null;
 
-    /// <summary>The actors Plappy times and places, so Slappy leaves them alone; asked again while it lasts.</summary>
-    public void Hold(int[] indexes)
+    /// <summary>
+    /// The actors Plappy times and places, so Slappy leaves them alone, but for its speed and its climax; asked again while it lasts. False
+    /// without Slappy, and nothing is held.
+    /// </summary>
+    public bool Hold(int[] indexes)
     {
         // Asked every tick while something plays: without Slappy each call would throw.
-        if (hold.HasAction)
-            Call(() => { hold.InvokeAction(indexes); return true; }, false);
-    }
-
-    /// <summary>
-    /// The same, but Slappy's speed and its climax go on working on them; false when that Slappy is too old for it, and nothing is held. Both are
-    /// one hold over there, and <see cref="Hold"/> resets the speeds, so only one of them is ever called.
-    /// </summary>
-    public bool HoldPaced(int[] indexes)
-    {
-        if (!holdPlace.HasAction)
+        if (!Loaded)
             return false;
         Call(() => { holdPlace.InvokeAction(indexes); return true; }, false);
         return true;
     }
 
     /// <summary>
-    /// How fast the animation has these actors go, out of those <see cref="HoldPaced"/> holds; told again with each of those. Slappy's own speed
+    /// How fast the animation has these actors go, out of those <see cref="Hold"/> holds; told again with each of those. Slappy's own speed
     /// goes on top of it, and it is what Slappy puts back. For one that isn't named, that is the speed Slappy found.
     /// </summary>
     public void Pace(int[] named, float rate)
     {
-        if (CanPace)
+        if (Loaded)
             Call(() => { pace.InvokeAction(named, rate); return true; }, false);
     }
 
     /// <summary>Whether Slappy sets the speed or the time of an actor's clip now, by its own account; false also when it can't say.</summary>
-    public bool Paced(int index) => CanPace && Call(() => paced.InvokeFunc(index), false);
+    public bool Paced(int index) => Loaded && Call(() => paced.InvokeFunc(index), false);
 
     /// <summary>Gives every actor back to Slappy, and has it forget the animation's speed first.</summary>
     public void LetGo()
     {
         Pace([], 1);
-        if (!HoldPaced([]))
-            Hold([]);
+        Hold([]);
     }
 
     /// <summary>

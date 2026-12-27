@@ -248,8 +248,8 @@ internal sealed partial class LibraryWindow
             Ui.Tooltip("Starts and ends with the animation. Slappy & Grabby asks your partner by its own DPS permission. Change it with Edit roles." +
                 (plan.Guessed ? "\n\nPlappy saw this in the animation. The settings turn this off." : string.Empty));
         }
-        if (inGPose() ? !slappy.DpsOn : !slappy.DpsLive)
-            Notice.Draw(Severity.Info, "It plays without: DPS is off in Slappy & Grabby, or its version is too old.");
+        if (!slappy.DpsOn)
+            Notice.Draw(Severity.Info, $"It plays without: DPS is off in Slappy & Grabby, or it is older than {SlappyLink.Needs}.");
     }
 
     /// <summary>That your role has a saved position, so nobody wonders why they are moved.</summary>

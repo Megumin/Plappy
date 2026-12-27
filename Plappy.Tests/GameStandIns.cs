@@ -17,7 +17,6 @@ internal sealed class Participant
 internal sealed class SlappyLink
 {
     public bool Loaded { get; set; } = true;
-    public bool CanDrive { get; set; } = true;
     public bool DpsOn { get; set; } = true;
     public List<(int Giver, int Receiver, int Spot)> Poses { get; } = [];
     public List<(int Giver, int Receiver, int Spot, bool Mine)> Lives { get; } = [];

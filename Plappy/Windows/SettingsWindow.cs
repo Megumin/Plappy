@@ -66,7 +66,7 @@ internal sealed class SettingsWindow : ToolWindow
             "Animations play without the sounds their mods bring, so you only hear Slappy & Grabby's. Sounds inside a visual effect may still play. The silence stays on your PC: sync plugins don't send it, so nobody else is muted by it, though people who see you through one may miss the mod's sounds on your character while this is on. Switching it during an animation takes a moment to apply.");
         Ui.HintWrapped(slappy.Ready
             ? "Who may play animations with you is set in Slappy & Grabby: Animation sync, for everyone and for each pair."
-            : "Playing with others needs Slappy & Grabby with animation sync. Its permissions decide who may ask you.");
+            : $"Playing with others needs Slappy & Grabby {SlappyLink.Needs} or newer. Its permissions decide who may ask you.");
     }
 
     private void DrawFinding()
