@@ -426,6 +426,27 @@ internal static class PlayQueueScenarios
         Same("", table.Tried, "also at the end");
     }
 
+    public static void Without()
+    {
+        var table = new Table();
+        Add(table, 60, Shared("two"), Solo("one"), new("three", 0, [null, "uid1", "uid2"], null));
+        string Left() => string.Join("; ", table.Queue.Items.Select(item => $"{item.Title}: {item.Without}"));
+        Same("two: ; one: ; three: ", Left(), "with nobody there, nobody is left out");
+        (table.Director.Self, table.Director.Uids, table.Director.QueueStamp) = ("me", ["uid2", "me", "uid1"], ("s", 1));
+        table.Director.People = [new Participant { Uid = "uid2", Name = "Bee" }, new Participant { Uid = "me", Name = "You", You = true }, new Participant { Uid = "uid1", Name = "Ann" }];
+        table.Queue.Tick();
+        Same("two: Bee; one: Bee and Ann; three: ", Left(), "in an animation of three it is said who is");
+        Same("Bee", table.Queue.Without(Shared("x")), "also of one that isn't added yet");
+        Same("Bee and Ann", table.Queue.Without(new("x", 0, [null, "uid1", "uid2"], [new CastPick.You()])), "a cast's keeps partners who aren't asked");
+        table.Director.OthersQueues = [new QueueOf("uid1", 2, [new QueueEntry("0f0f", "theirs", 60, 1, Out: 0b011), new QueueEntry("0f0e", "all", 60, 1)], 0)];
+        table.Director.QueueStamp = ("s", 2);
+        table.Queue.Tick();
+        Same("theirs: you and Bee; all: ", string.Join("; ", Left().Split("; ").Take(2)), "and of the others'");
+        (table.Director.Uids, table.Director.OthersQueues, table.Director.QueueStamp) = ([], [], (string.Empty, 0));
+        table.Queue.Tick();
+        Same("two: ; one: ; three: ", Left(), "until it is over");
+    }
+
     public static void Told()
     {
         var table = new Table();

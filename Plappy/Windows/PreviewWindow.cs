@@ -167,7 +167,7 @@ internal sealed class PreviewWindow : ToolWindow
             queued.AddRange(
             [
                 new("1", "Sample animation B", 120, 1, "me", People[0], true, true, false, null),
-                new("2", "A sample animation with a rather long name", 90, 2, "one", People[1], false, true, false, null),
+                new("2", "A sample animation with a rather long name", 90, 2, "one", People[1], false, true, false, null, "you"),
                 new("3", "Sample animation C", 300, 3, "me", People[0], true, true, false, null),
             ]);
         state.Plays = scene is not ("dock-playlist" or "dock-entries" or "saved-playlists");

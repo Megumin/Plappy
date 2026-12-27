@@ -132,6 +132,7 @@ Support.Run(PlayQueueScenarios.Elsewhere);
 Support.Run(PlayQueueScenarios.Stopped);
 Support.Run(PlayQueueScenarios.Over);
 Support.Run(PlayQueueScenarios.Told);
+Support.Run(PlayQueueScenarios.Without);
 Support.Run(PlayQueueScenarios.Scene);
 Support.Run(PlayQueueScenarios.Throws);
 Support.Run(PlayQueueScenarios.Renamed);

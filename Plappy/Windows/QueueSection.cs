@@ -210,14 +210,20 @@ internal sealed class QueueSection
         return clicked;
     }
 
-    private static Words Describe(QueueItem item, bool posed) => item switch
+    private static Words Describe(QueueItem item, bool posed)
+    {
+        var words = Plain(item, posed);
+        return item.Without.Length == 0 ? words : words with { Tip = $"{words.Tip}\nIt plays without {item.Without}. What plays now still ends for everyone." };
+    }
+
+    private static Words Plain(QueueItem item, bool posed) => item switch
     {
         { Here: false } => new(posed ? "outside GPose" : "in GPose", $"{item.Title}\n{(posed ? "It plays outside GPose, and is passed over until then." : "It plays in GPose, and is passed over until then.")}"),
         { Away: true, Mine: true } => new("paused", $"{item.Title}\nPaused. Skip tries it again."),
         { Away: true } => new($"waiting for {item.OwnerName}", $"{item.Title}\n{item.OwnerName} can't start it just now, so the others go first."),
         { Waiting: { } why } => new("waiting", $"{item.Title}\nWaiting: {why}"),
-        { Mine: false } => new(item.OwnerName, $"{item.Title}\nAdded by {item.OwnerName}"),
-        _ => new(string.Empty, item.Title),
+        { Mine: false } => new(item.Without.Length > 0 ? $"without {item.Without}" : item.OwnerName, $"{item.Title}\nAdded by {item.OwnerName}"),
+        _ => new(item.Without.Length > 0 ? $"without {item.Without}" : string.Empty, item.Title),
     };
 
     private void DrawButtons(QueueState state, ref PlayingActions did, bool add, float wide)

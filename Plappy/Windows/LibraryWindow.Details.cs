@@ -336,6 +336,8 @@ internal sealed partial class LibraryWindow
     {
         if (QueueRow.Draw(ref queueWait, enabled, tip, pops))
             note = queue.Add(request, animation.Name, queueWait) ?? string.Empty;
+        if (enabled && queue.Without(request) is { Length: > 0 } left)
+            Ui.HintWrapped($"From the playlist it plays without {left}. What plays now still ends for everyone.");
     }
 
     /// <summary>The role of each person in the order of the rows, you first: the order a saved playlist is loaded for.</summary>

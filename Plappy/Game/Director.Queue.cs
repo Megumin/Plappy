@@ -7,8 +7,8 @@ namespace Plappy.Game;
 internal sealed unsafe partial class Director
 {
     private readonly LoopWatch loop = new();
-    // Your entries, told in every shared animation.
-    private IReadOnlyList<QueueEntry> queue = [];
+    // Your entries, told in every shared animation, and whom each is with.
+    private IReadOnlyList<(QueueEntry Entry, string?[] Partners)> queue = [];
 
     /// <summary>When the animation began, in real time on this clock (Unix ms); 0 before.</summary>
     public long StartedAt => startedOn ? startAt : 0;
@@ -71,14 +71,24 @@ internal sealed unsafe partial class Director
 
     public IReadOnlyList<QueueOf> OthersQueues => session?.Others ?? [];
 
+    /// <summary>Everyone in a shared animation, by their roles; empty without one.</summary>
+    public IReadOnlyList<string> Uids => session?.Uids ?? [];
+
     /// <summary>Whether the host has entries it couldn't tell at all, so that nobody else knows which comes first.</summary>
     public bool QueueHidden => session is { QueueHidden: true };
 
-    /// <summary>Your own entries, in order, for the others to see.</summary>
-    public void TellQueue(IReadOnlyList<QueueEntry> own)
+    /// <summary>Your own entries, in order, for the others to see, and whom each is with.</summary>
+    public void TellQueue(IReadOnlyList<(QueueEntry Entry, string?[] Partners)> own)
     {
         queue = own;
-        session?.Queue(own);
+        TellQueue();
+    }
+
+    // Whom they leave out is another for each animation.
+    private void TellQueue()
+    {
+        if (session is { } on)
+            on.Queue([.. queue.Select(one => one.Entry with { Out = QueueOrder.LeftOut(on.Uids, on.Self, one.Partners) })]);
     }
 
     /// <summary>

@@ -473,7 +473,7 @@ internal sealed unsafe class BridgeTools : IDisposable
         return new
         {
             problem,
-            items = Queue.Items.Select(item => new { id = item.Id, title = item.Title, wait = item.Wait, added = item.Added, owner = item.OwnerName, mine = item.Mine, here = item.Here, away = item.Away, waiting = item.Waiting }),
+            items = Queue.Items.Select(item => new { id = item.Id, title = item.Title, wait = item.Wait, added = item.Added, owner = item.OwnerName, mine = item.Mine, here = item.Here, away = item.Away, waiting = item.Waiting, without = item.Without }),
             head = Queue.Head?.Id,
             starting = Queue.Starting,
             switchIn = Queue.SwitchIn,

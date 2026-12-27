@@ -508,7 +508,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return null;
         session = PairSession.Invite(new HostPacket(PairPacket.NewSession(), animation.Name, animation.Source, 0, packets) { Dps = [.. dps], Round = repeats ? (int)Math.Round(length * 1000) : 0, Height = ShoeHeight() }, Now);
         session.Slowest = SlowestNow;
-        session.Queue(queue);
+        TellQueue();
         return Tell() is { } why ? Fail(new Refusal(why, Cause.User)) : null;
     }
 
@@ -1312,8 +1312,11 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             {
                 var over = AsGoodAsOver(now);
                 var next = session.Next(uid, over, now);
-                Finish(next != null ? $"Switching to {PlayQueue.Named(next)}." : string.Empty, over: over, follows: next != null || over && Watching);
-                switching = next != null ? (PlayQueue.Named(next), now + SwitchWait) : null;
+                var title = next != null ? PlayQueue.Named(next.Title) : string.Empty;
+                // No invitation comes for one that is without you.
+                var along = next != null && !session.LeavesOut(next);
+                Finish(along ? $"Switching to {title}." : next != null ? $"The others go on to {title} without you." : string.Empty, over: over, follows: along || over && Watching);
+                switching = along ? (title, now + SwitchWait) : null;
             }
             return;
         }
@@ -1344,7 +1347,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         stage = making;
         session = joined;
         session.Slowest = SlowestNow;
-        session.Queue(queue);
+        TellQueue();
         session.Receive(uid, host, now - sentAt, now);
         Start(Kind.Shared, host.Name);
         (length, repeats) = (host.Round / 1000.0, host.Round > 0);

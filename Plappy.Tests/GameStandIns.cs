@@ -118,7 +118,9 @@ internal sealed class Director
     public (int Index, nint Address) Target { get; set; } = (-1, 0);
     public IReadOnlyList<QueueEntry> Told { get; private set; } = [];
 
-    public void TellQueue(IReadOnlyList<QueueEntry> own) => Told = own;
+    public IReadOnlyList<string> Uids { get; set; } = [];
+
+    public void TellQueue(IReadOnlyList<(QueueEntry Entry, string?[] Partners)> own) => Told = [.. own.Select(one => one.Entry)];
 
     public (int Index, nint Address) WhoIsCopied() => Target;
 

@@ -102,6 +102,9 @@ internal sealed class PairSession
 
     public string HostUid => Packet.Roles[0].Uid;
 
+    /// <summary>Everyone in it, by their roles.</summary>
+    public IReadOnlyList<string> Uids => [.. Packet.Roles.Select(role => role.Uid)];
+
     public IReadOnlyList<Invited> Invited => invited;
 
     public PacketRole MyRole => Packet.Roles.First(role => role.Uid == Self);
@@ -255,12 +258,15 @@ internal sealed class PairSession
     }
 
     /// <summary>
-    /// The title of what <paramref name="uid"/>, who has just left, starts next: the entry that was next, when it was theirs and due, or the
+    /// What <paramref name="uid"/>, who has just left, starts next: the entry that was next, when it was theirs and due, or the
     /// animation was <paramref name="over"/>. Null when they only left. With the host someone who joined may lose the third, whose turn it was.
     /// </summary>
-    public string? Next(string uid, bool over, long now) =>
+    public QueueEntry? Next(string uid, bool over, long now) =>
         StartAt != 0 && QueueOrder.Merge(Self, own, Others).FindAll(queued => !queued.Entry.Away) is [var head, ..] && head.Uid != Self && (head.Uid == uid || !Host) && (over || now >= QueueOrder.Due(StartAt, head) - Early)
-            ? head.Entry.Title : null;
+            ? head.Entry : null;
+
+    /// <summary>Whether an entry is without this client.</summary>
+    public bool LeavesOut(QueueEntry entry) => Packet.Roles.Index().Any(role => role.Item.Uid == Self && (entry.Out & 1 << role.Index) != 0);
 
     /// <summary>A packet from <paramref name="uid"/>, <paramref name="age"/> being this clock at its arrival less theirs at its sending.</summary>
     public void Receive(string uid, object packet, long age, long now)

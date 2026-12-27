@@ -75,6 +75,9 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
     /// <summary>How many more entries someone has than there was room to tell.</summary>
     public int More(string owner) => director.OthersQueues.FirstOrDefault(other => other.Uid == owner) is { } told ? Math.Max(0, told.Count - told.Entries.Count) : 0;
 
+    /// <summary>Whom of the shared animation that plays a request leaves out: "Ann and Bee". Empty for nobody.</summary>
+    public string Without(PlayRequest request) => Names(LeftOut(request));
+
     /// <summary>What one of your entries plays, or null: the others don't tell that of theirs.</summary>
     public PlayRequest? Request(string id) => own.Find(one => one.Entry.Id == id)?.Request;
 
@@ -304,7 +307,7 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
     /// </summary>
     private void Refuse(Own entry, Refusal refusal)
     {
-        var ((id, title, _, _, _, _), why) = (entry.Entry, refusal.Why);
+        var (id, title, why) = (entry.Entry.Id, entry.Entry.Title, refusal.Why);
         going = !director.Active && refusal.Cause != Cause.User;
         switch (refusal.Cause)
         {
@@ -390,18 +393,33 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
             return;
         List<Own> yours = own.ConvertAll(one => one with { Entry = one.Entry with { Away = now.Passed } });
         if (changed || now.Passed != stamp.Passed)
-            director.TellQueue([.. yours.Where(one => one.Request.Shared).Select(one => one.Entry)]);
+            director.TellQueue([.. yours.Where(one => one.Request.Shared).Select(one => (one.Entry, one.Request.Partners))]);
         stamp = now;
         var self = director.Self;
-        all = QueueOrder.Merge(self, yours.ConvertAll(one => one.Entry), director.OthersQueues);
+        all = QueueOrder.Merge(self, yours.ConvertAll(one => one.Entry with { Out = LeftOut(one.Request) }), director.OthersQueues);
         var elsewhere = own.Where(one => !starter.Here(one.Request)).Select(one => one.Entry.Id).ToHashSet();
         QueueItem[] items = [.. all.Select(queued => new QueueItem(queued.Entry.Id, Named(queued.Entry.Title), queued.Entry.Wait, queued.Entry.Added, queued.Uid,
-            queued.Uid == self ? "You" : director.People.FirstOrDefault(person => person.Uid == queued.Uid)?.Name ?? "Your partner", queued.Uid == self,
-            queued.Uid != self || !elsewhere.Contains(queued.Entry.Id), queued.Entry.Away, null))];
+            queued.Uid == self ? "You" : NameOf(queued.Uid) ?? "Your partner", queued.Uid == self,
+            queued.Uid != self || !elsewhere.Contains(queued.Entry.Id), queued.Entry.Away, null, Names(queued.Entry.Out)))];
         first = Array.FindIndex(items, item => item is { Here: true, Away: false });
         if (first >= 0 && items[first].Mine && waits is var (id, why) && id == items[first].Id)
             items[first] = items[first] with { Waiting = why.TrimEnd('.') };
         Items = items;
+    }
+
+    private string? NameOf(string uid) => director.People.FirstOrDefault(person => person.Uid == uid)?.Name;
+
+    // What is yours alone or a cast's keeps the partners picked before, who aren't asked.
+    private int LeftOut(PlayRequest request) => QueueOrder.LeftOut(director.Uids, director.Self, request.Shared ? request.Partners : []);
+
+    /// <summary>You first, then the others by their roles.</summary>
+    private string Names(int left)
+    {
+        if (left == 0)
+            return string.Empty;
+        List<string> names = [.. director.Uids.Index().Where(one => (left & 1 << one.Index) != 0).OrderBy(one => one.Item != director.Self)
+            .Select(one => one.Item == director.Self ? "you" : NameOf(one.Item) ?? "your partner")];
+        return names.Count < 2 ? string.Concat(names) : $"{string.Join(", ", names.SkipLast(1))} and {names[^1]}";
     }
 
     private void Tell(string text, bool problem)

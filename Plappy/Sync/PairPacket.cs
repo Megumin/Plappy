@@ -169,7 +169,8 @@ internal static partial class PairPacket
 
     /// <summary>
     /// Names of signs that are written escaped after all (emoji) are cut shorter when it wouldn't fit. Then the playlist's entries go, from the
-    /// back; the first only loses its title before that, since everyone goes by when it is due. How many there are stays.
+    /// back; the first only loses its title and whom it leaves out before that, since everyone goes by when it is due. How many there are
+    /// stays.
     /// </summary>
     public static string Write(HostPacket packet)
     {
@@ -178,7 +179,7 @@ internal static partial class PairPacket
             text = Write(packet, 12, 6);
         while (text.Length > MaxLength && packet.Queue is { Entries: [var first, ..] entries } queue)
         {
-            packet = packet with { Queue = queue with { Entries = entries.Count == 1 && first.Title.Length > 0 ? [first with { Title = string.Empty }] : [.. entries.SkipLast(1)] } };
+            packet = packet with { Queue = queue with { Entries = entries.Count > 1 ? [.. entries.SkipLast(1)] : first.Title.Length > 0 ? [first with { Title = string.Empty }] : first.Out != 0 ? [first with { Out = 0 }] : [] } };
             text = Write(packet, 12, 6);
         }
         return text;
@@ -202,7 +203,7 @@ internal static partial class PairPacket
         if (packet.Pace is { } pace)
             text["p"] = new JsonArray(Short(pace.Rate), pace.Since, Math.Round(pace.At, 4));
         if (packet.Queue is { } queue)
-            text["q"] = Write(queue);
+            Write(text, queue);
         if (packet.Posing != 0)
             text["g"] = packet.Posing;
         if (packet.Muted)
@@ -210,9 +211,16 @@ internal static partial class PairPacket
         return text.ToJsonString(Plain);
     }
 
-    // The role counts from -1 down for one that is passed over.
-    private static JsonArray Write(ToldQueue queue) => new([queue.Count, .. queue.Entries.Take(ToldQueue.Most).Select(entry =>
-        new JsonArray(entry.Id, Cut(entry.Title, ToldQueue.TitleLength), entry.Wait, entry.Added, entry.Away ? -1 - entry.Role : entry.Role))]);
+    // The role counts from -1 down for one that is passed over. Whom they leave out is beside them: a Plappy that doesn't know of it refuses
+    // an entry with more in it.
+    private static void Write(JsonObject text, ToldQueue queue)
+    {
+        var entries = queue.Entries.Take(ToldQueue.Most).ToList();
+        text["q"] = new JsonArray([queue.Count, .. entries.Select(entry =>
+            new JsonArray(entry.Id, Cut(entry.Title, ToldQueue.TitleLength), entry.Wait, entry.Added, entry.Away ? -1 - entry.Role : entry.Role))]);
+        if (entries.Exists(entry => entry.Out != 0))
+            text["x"] = new JsonArray([.. entries.Select(entry => (JsonNode)entry.Out)]);
+    }
 
     public static string Write(JoinPacket packet)
     {
@@ -224,7 +232,7 @@ internal static partial class PairPacket
         if (packet.Ask is var (rate, seq))
             text["p"] = new JsonArray(Short(rate), seq);
         if (packet.Queue is { } queue)
-            text["q"] = Write(queue);
+            Write(text, queue);
         if (packet.Posing)
             text["g"] = 1;
         if (packet.Mute)
@@ -270,7 +278,7 @@ internal static partial class PairPacket
             ask = (rate, asked[1].GetInt32());
         }
         ToldQueue? queue = null;
-        if (root.TryGetProperty("q", out var told) && (queue = Queue(told, 1)) == null || Posing(root, 1) is not { } posing)
+        if (root.TryGetProperty("q", out var told) && (queue = Queue(root, told, 1)) == null || Posing(root, 1) is not { } posing)
             return null;
         return Enum.IsDefined(stage)
             ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask, Queue = queue, Posing = posing != 0, Mute = Muted(root) } : null;
@@ -280,7 +288,7 @@ internal static partial class PairPacket
     private static int? Posing(JsonElement root, int roles) => !root.TryGetProperty("g", out var told) ? 0 : told.GetInt32() is var posing && posing > 0 && posing < 1 << roles ? posing : null;
 
     /// <summary>Someone's part of the playlist; null for one that isn't sound. <paramref name="roles"/>: how many people its entries can be of.</summary>
-    private static ToldQueue? Queue(JsonElement node, int roles)
+    private static ToldQueue? Queue(JsonElement root, JsonElement node, int roles)
     {
         if (node.GetArrayLength() is < 1 or > ToldQueue.Most + 1 || node[0].GetInt32() is not (>= 0 and <= ToldQueue.MaxCount))
             return null;
@@ -291,6 +299,16 @@ internal static partial class PairPacket
                 told[3].GetInt64() is not (>= 0 and <= MaxAdded) || told[4].GetInt32() is var role && (role < -roles || role >= roles))
                 return null;
             entries.Add(new QueueEntry(id, Clean(told[1].GetString(), ToldQueue.TitleLength), told[2].GetInt32(), told[3].GetInt64(), role < 0 ? -1 - role : role, role < 0));
+        }
+        if (root.TryGetProperty("x", out var left))
+        {
+            if (left.GetArrayLength() != entries.Count)
+                return null;
+            for (var i = 0; i < entries.Count; i++)
+                if (left[i].GetInt32() is >= 0 and < 1 << MaxRoles and var without)
+                    entries[i] = entries[i] with { Out = without };
+                else
+                    return null;
         }
         return entries.Count(entry => entry.Role == 0) <= node[0].GetInt32() ? new ToldQueue(node[0].GetInt32(), entries) : null;
     }
@@ -348,7 +366,7 @@ internal static partial class PairPacket
             pace = new Pace(paced[2].GetDouble(), rate, paced[1].GetInt64());
         }
         ToldQueue? queue = null;
-        if (root.TryGetProperty("q", out var told) && (queue = Queue(told, roles.Count)) == null || Posing(root, roles.Count) is not { } posing)
+        if (root.TryGetProperty("q", out var told) && (queue = Queue(root, told, roles.Count)) == null || Posing(root, roles.Count) is not { } posing)
             return null;
         return roles.DistinctBy(role => role.Uid).Count() != roles.Count
             ? null

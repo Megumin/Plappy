@@ -129,6 +129,16 @@ internal static class QueueScenarios
         Same("ab# #c", (PairPacket.Read(PairPacket.Write(join with { Queue = One("a\nb##c") })) as JoinPacket)?.Queue?.Entries[0].Title, "titles are made safe to show");
         Same(new string('x', 20), (PairPacket.Read(PairPacket.Write(join with { Queue = One(new string('x', 50)) })) as JoinPacket)?.Queue?.Entries[0].Title, "and short");
 
+        // Whom the entries leave out goes beside them, for a Plappy that knows of no more than five things in one.
+        QueueEntry[] without = [three[0] with { Out = 0b100 }, three[1], three[2] with { Out = 0b101 }];
+        var (some, answer) = (PairPacket.Write(host with { Queue = new ToldQueue(12, without) }), PairPacket.Write(join with { Queue = new ToldQueue(3, [.. without.Select(entry => entry with { Role = 0 })]) }));
+        Check(some.Contains(",\"x\":[4,0,5]") && some.Replace(",\"x\":[4,0,5]", "") == PairPacket.Write(host), "nothing else about them changes");
+        Check(!PairPacket.Write(host).Contains("\"x\""), "nor is it told when they leave out nobody");
+        Same(new ToldQueue(12, without), (PairPacket.Read(some) as HostPacket)?.Queue, "it comes back from the host");
+        Same("4 0 5", string.Join(' ', (PairPacket.Read(answer) as JoinPacket)?.Queue?.Entries.Select(entry => entry.Out) ?? []), "and from an answer");
+        foreach (var bad in new[] { "[4,0]", "[4,0,5,0]", "[4,0,-1]", "[4,0,64]", "[4,0,\"x\"]", "7" })
+            Check(PairPacket.Read(some.Replace("[4,0,5]", bad)) == null && PairPacket.Read(answer.Replace("[4,0,5]", bad)) == null, $"refused: {bad} left out");
+
         const string entry = "[\"00a1\",\"Title 00a1\",0,1800000001";
         var (hosts, answers) = (PairPacket.Write(host), PairPacket.Write(join));
         Check(hosts.Contains($"\"q\":[12,{entry},0],[") && answers.Contains($"\"q\":[3,{entry},0],["), "they are told as agreed");
@@ -172,7 +182,7 @@ internal static class QueueScenarios
                 for (var count = 1; count <= ToldQueue.Most; count++)
                     for (var title = 0; title <= ToldQueue.TitleLength; title++)
                     {
-                        List<QueueEntry> entries = [.. Enumerable.Range(0, count).Select(i => new QueueEntry($"000{i}", string.Concat(Enumerable.Repeat(letter, title)), ToldQueue.MaxWait, Day + i, people - 1, true))];
+                        List<QueueEntry> entries = [.. Enumerable.Range(0, count).Select(i => new QueueEntry($"000{i}", string.Concat(Enumerable.Repeat(letter, title)), ToldQueue.MaxWait, Day + i, people - 1, true, (1 << people - 1) - 1))];
                         var text = PairPacket.Write(Fullest(letter, people, new ToldQueue(ToldQueue.MaxCount, entries)));
                         var read = PairPacket.Read(text) as HostPacket;
                         var told = read?.Queue;
@@ -268,6 +278,14 @@ internal static class QueueScenarios
         Tell(295);
         Check(!host.Muted && !joined[0].Muted && !joined[1].Muted, "and back once nobody has");
 
+        joined[0].Queue([Entry("0011", 5) with { Out = QueueOrder.LeftOut(joined[0].Uids, "uid1", ["uid0", null]) }]);
+        Answer(0, 296);
+        Tell(297);
+        Check(host.Others[0].Entries[0] is var heard && !host.LeavesOut(heard), "the host is in an entry of two");
+        Check(joined[1].Others.Single(other => other.Uid == "uid1").Entries[0] is var passed && joined[1].LeavesOut(passed), "the third hears by the host that they aren't");
+        Same(0b110, QueueOrder.LeftOut(host.Uids, "uid0", []), "one for its owner alone leaves out the rest");
+        Same(0, QueueOrder.LeftOut(host.Uids, "uid0", ["uid2", null, "uid1", "uid9"]), "and one for all of them nobody, whoever else is in it");
+
         joined[0].Queue([]);
         Answer(0, 300);
         Tell(400);
@@ -318,17 +336,17 @@ internal static class QueueScenarios
             Same(start, session.StartAt, "it plays");
             Check(session.Next($"uid{them}", false, start + 999_000) == null, $"{name} leaves without an entry: they just left");
             Has(session, them, Entry("0001", -50));
-            Same("Title 0001", session.Next($"uid{them}", false, start + 60_000), $"{name} leaves when theirs is due: they start it");
-            Same("Title 0001", session.Next($"uid{them}", false, start + 59_000), "also a little early, by this clock");
+            Same("Title 0001", session.Next($"uid{them}", false, start + 60_000)?.Title, $"{name} leaves when theirs is due: they start it");
+            Same("Title 0001", session.Next($"uid{them}", false, start + 59_000)?.Title, "also a little early, by this clock");
             Check(session.Next($"uid{them}", false, start + 40_000) == null, "long before, they left");
-            Same("Title 0001", session.Next($"uid{them}", true, start + 40_000), "unless the animation was over");
+            Same("Title 0001", session.Next($"uid{them}", true, start + 40_000)?.Title, "unless the animation was over");
             session.Queue([Entry("0002", -60)]);
             Check(session.Next($"uid{them}", false, start + 90_000) == null, "nor when it was your turn");
             session.Queue([Entry("0002", -40)]);
-            Same("Title 0001", session.Next($"uid{them}", false, start + 90_000), "one of yours after it changes nothing");
+            Same("Title 0001", session.Next($"uid{them}", false, start + 90_000)?.Title, "one of yours after it changes nothing");
             Check(PairSession.Invite(Packet(), 0).Next("uid1", true, start) == null, "before the start nothing is due");
             session.Queue([Entry("0002", -60) with { Away = true }]);
-            Same("Title 0001", session.Next($"uid{them}", false, start + 90_000), "one of yours that is passed over isn't in the way");
+            Same("Title 0001", session.Next($"uid{them}", false, start + 90_000)?.Title, "one of yours that is passed over isn't in the way");
             Has(session, them, Entry("0001", -50) with { Away = true });
             Check(session.Next($"uid{them}", false, start + 90_000) == null, "nor do they start one that is passed over");
         }
@@ -338,6 +356,6 @@ internal static class QueueScenarios
         Check(third.Next("uid1", false, start + 90_000) == null && third.Next("uid2", false, start + 90_000) != null, "of three, the host knows who it was");
         third = Playing(false, 3);
         Has(third, 2, Entry("0001", -50));
-        Same("Title 0001", third.Next("uid0", false, start + 90_000), "someone who joined loses the host when the third starts theirs");
+        Same("Title 0001", third.Next("uid0", false, start + 90_000)?.Title, "someone who joined loses the host when the third starts theirs");
     }
 }

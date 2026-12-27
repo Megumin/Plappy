@@ -76,6 +76,9 @@ internal sealed class QueueControl
     /// <summary>Adds an entry at the end; why not, or null.</summary>
     public string? Add(PlayRequest request, string title, int wait) => queue.Add(request, title, wait);
 
+    /// <inheritdoc cref="PlayQueue.Without"/>
+    public string Without(PlayRequest request) => queue.Without(request);
+
     /// <summary>The user sets out to save their entries: one that starts while they type the name is still to be in it.</summary>
     public void Take()
     {
