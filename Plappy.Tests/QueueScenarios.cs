@@ -254,6 +254,20 @@ internal static class QueueScenarios
         Check(!joined[0].Poses("uid2") && joined[0].Poses("uid0") && joined[1].Poses("uid0") && !joined[0].Poses("uid9"), "they come back, and the host goes");
         host.Pose(false);
 
+        void Mute(int who, bool mute, long now) => host.Receive($"uid{who + 1}",
+            PairPacket.Read(PairPacket.Write(new JoinPacket(packet.Session, JoinStage.Ready, "") { Can = Can.All, Queue = joined[who].OwnQueue, Mute = mute }))!, 100 - ahead[who], now);
+        Check(!host.Muted && !joined[0].Muted, "nobody has the sounds muted");
+        Mute(1, true, 291);
+        Tell(292);
+        Check(host.Muted && joined[0].Muted && joined[1].Muted, "one who has mutes it for all");
+        Mute(1, false, 293);
+        host.Mute(true);
+        Tell(294);
+        Check(joined[0].Muted && joined[1].Muted, "the host's too");
+        host.Mute(false);
+        Tell(295);
+        Check(!host.Muted && !joined[0].Muted && !joined[1].Muted, "and back once nobody has");
+
         joined[0].Queue([]);
         Answer(0, 300);
         Tell(400);

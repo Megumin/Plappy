@@ -90,6 +90,9 @@ internal sealed record HostPacket(string Session, string Name, string Source, lo
 
     /// <summary>Who is in a GPose of their own while it plays, and can't take part in another: a bit for each of the <see cref="Roles"/>.</summary>
     public int Posing { get; init; }
+
+    /// <summary>Whether someone in it has the animation's sounds muted, which goes for everyone.</summary>
+    public bool Muted { get; init; }
 }
 
 internal enum JoinStage
@@ -126,6 +129,9 @@ internal sealed record JoinPacket(string Session, JoinStage Stage, string Why)
 
     /// <summary>Whether they are in a GPose of their own while it plays.</summary>
     public bool Posing { get; init; }
+
+    /// <summary>Whether they have the animation's sounds muted.</summary>
+    public bool Mute { get; init; }
 }
 
 /// <summary>
@@ -199,6 +205,8 @@ internal static partial class PairPacket
             text["q"] = Write(queue);
         if (packet.Posing != 0)
             text["g"] = packet.Posing;
+        if (packet.Muted)
+            text["z"] = 1;
         return text.ToJsonString(Plain);
     }
 
@@ -219,6 +227,8 @@ internal static partial class PairPacket
             text["q"] = Write(queue);
         if (packet.Posing)
             text["g"] = 1;
+        if (packet.Mute)
+            text["z"] = 1;
         return text.ToJsonString(Plain);
     }
 
@@ -263,7 +273,7 @@ internal static partial class PairPacket
         if (root.TryGetProperty("q", out var told) && (queue = Queue(told, 1)) == null || Posing(root, 1) is not { } posing)
             return null;
         return Enum.IsDefined(stage)
-            ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask, Queue = queue, Posing = posing != 0 } : null;
+            ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask, Queue = queue, Posing = posing != 0, Mute = Muted(root) } : null;
     }
 
     /// <summary>Who of so many is in GPose, a bit each; null for someone who isn't among them.</summary>
@@ -284,6 +294,8 @@ internal static partial class PairPacket
         }
         return entries.Count(entry => entry.Role == 0) <= node[0].GetInt32() ? new ToldQueue(node[0].GetInt32(), entries) : null;
     }
+
+    private static bool Muted(JsonElement root) => root.TryGetProperty("z", out var told) && told.GetInt32() == 1;
 
     private static Can Able(JsonElement root) => root.TryGetProperty("c", out var can) ? (Can)can.GetInt32() : Can.None;
 
@@ -341,7 +353,7 @@ internal static partial class PairPacket
         return roles.DistinctBy(role => role.Uid).Count() != roles.Count
             ? null
             : new HostPacket(session, Clean(root.GetProperty("n").GetString(), 60), Clean(root.GetProperty("m").GetString(), 60), root.GetProperty("t").GetInt64(), roles)
-                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace, Queue = queue, Posing = posing };
+                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace, Queue = queue, Posing = posing, Muted = Muted(root) };
     }
 
     public static string NewSession() => Random.Shared.Next().ToString("x8", CultureInfo.InvariantCulture);

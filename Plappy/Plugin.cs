@@ -50,7 +50,6 @@ public sealed class Plugin : IDalamudPlugin
         (this.pi, this.commands, this.framework, this.notifications, this.log) = (pi, commands, framework, notifications, log);
         var config = pi.GetPluginConfig() as Configuration ?? new Configuration();
         var folder = pi.ConfigDirectory.FullName;
-        SilentSound.Folder = folder;
         void Save() => pi.SavePluginConfig(config);
 
         var store = new LibraryStore(Path.Combine(folder, "library.json"));
@@ -59,6 +58,7 @@ public sealed class Plugin : IDalamudPlugin
         playlists.Load();
         var book = new EmoteBook(data, log);
         penumbra = new PenumbraLink(pi, log);
+        SilentSound.Root = () => penumbra.Root;
         mods = new ModLibrary(config, penumbra, framework, log);
         slappy = new SlappyLink(pi, log);
         var heels = new HeelsLink(pi, commands);

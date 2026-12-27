@@ -62,13 +62,16 @@ internal static class SilentSoundScenarios
             }, "");
             Dictionary<string, string> Wanted() => new(files.Extra) { [Hug] = pap };
 
-            var own = Path.Combine(root, "plappy");
-            SilentSound.Folder = own;
+            var own = Path.Combine(root, ".plappy");
+            SilentSound.Root = () => root;
             var wanted = Wanted();
             SilentSound.On = false;
             Check(SilentSound.Mute(wanted, files) && wanted.Count == 6 && wanted.All(pair => !pair.Value.StartsWith(own)), "nothing changes while it is off");
+            var others = Wanted();
+            Check(SilentSound.Mute(others, files, true) && others.Any(pair => pair.Value.StartsWith(own)), "someone else's setting mutes too");
             SilentSound.On = true;
             Check(SilentSound.Mute(wanted, files), "written");
+            Check(new DirectoryInfo(own).Attributes.HasFlag(FileAttributes.Hidden), "hidden, so Penumbra doesn't take it for a mod");
             var silent = wanted.Where(pair => pair.Value.StartsWith(own)).ToList();
             Same("sound/from_tmb.scd|sound/library/plap.scd|sound/shipped.scd|sound/vfx/etc/se_own.scd", string.Join('|', silent.Select(pair => pair.Key).Order(StringComparer.Ordinal)),
                 "the mod's own sounds, one of the game's it replaces too, and those its files name");
@@ -79,12 +82,12 @@ internal static class SilentSoundScenarios
             File.WriteAllBytes(file, new byte[10]);
             Check(SilentSound.Mute(Wanted(), files) && new FileInfo(file).Length == length, "one cut off is written again");
             Check(Directory.GetFiles(own).Length == 1, "nothing left beside it");
-            SilentSound.Folder = null;
-            Check(SilentSound.Mute(Wanted(), files), "without a folder there is nothing to do");
+            SilentSound.Root = null;
+            Check(!SilentSound.Mute(Wanted(), files), "without Penumbra's folder it says it couldn't");
         }
         finally
         {
-            (SilentSound.On, SilentSound.Folder) = (false, null);
+            (SilentSound.On, SilentSound.Root) = (false, null);
             Directory.Delete(root, true);
         }
     }

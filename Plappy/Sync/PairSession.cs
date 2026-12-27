@@ -29,6 +29,8 @@ internal sealed class Invited(string uid)
 
     public bool Posing { get; set; }
 
+    public bool Mute { get; set; }
+
     /// <summary>This clock less theirs, by their fastest packet.</summary>
     public long Offset { get; set; } = long.MaxValue;
 }
@@ -151,6 +153,25 @@ internal sealed class PairSession
             Packet = Packet with { Posing = posing };
     }
 
+    /// <summary>Whether this client has the animation's sounds muted.</summary>
+    public bool OwnMute { get; private set; }
+
+    /// <summary>Whether someone in it has, which goes for everyone.</summary>
+    public bool Muted => OwnMute || Packet.Muted;
+
+    /// <summary>This client's setting.</summary>
+    public void Mute(bool mute)
+    {
+        OwnMute = mute;
+        TellMuted();
+    }
+
+    private void TellMuted()
+    {
+        if (Host && (OwnMute || invited.Exists(person => person.Mute)) is var muted && muted != Packet.Muted)
+            Packet = Packet with { Muted = muted };
+    }
+
     /// <summary>Goes up when <see cref="Others"/> has changed.</summary>
     public int QueueChanges { get; private set; }
 
@@ -254,7 +275,7 @@ internal sealed class PairSession
             if (host.Roles.Select(role => (role.Uid, role.Key, role.Hash)).SequenceEqual(Packet.Roles.Select(role => (role.Uid, role.Key, role.Hash))))
                 Packet = Stage == SessionStage.Preparing
                     ? host with { Dps = Packet.Dps, Round = Packet.Round }
-                    : Packet with { Height = host.Height, Can = host.Can, Queue = host.Queue, Posing = host.Posing, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
+                    : Packet with { Height = host.Height, Can = host.Can, Queue = host.Queue, Posing = host.Posing, Muted = host.Muted, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
             if (Packet.Queue != queue)
                 QueueChanges++;
             if (host.Start != 0 && Stage == SessionStage.Preparing)
@@ -281,6 +302,8 @@ internal sealed class PairSession
             TellQueue();
             person.Posing = join.Posing;
             TellPosing();
+            person.Mute = join.Mute;
+            TellMuted();
             if (join.Ask is var (rate, seq) && seq != person.Asked)
             {
                 person.Asked = seq;

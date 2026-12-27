@@ -41,20 +41,25 @@ internal static partial class SilentSound
     public static bool On { get; set; }
 
     /// <summary>
-    /// Where the silent file is written: Plappy's own folder. The sync plugins send only files from Penumbra's folder or their own, so the
-    /// silence stays on this screen.
+    /// Penumbra's mod folder, where the silent file goes: the sync plugins send only files from there or their own, so whoever sees you through
+    /// one gets the silence too. It goes into a hidden folder, which Penumbra doesn't take for a mod.
     /// </summary>
-    public static string? Folder { get; set; }
+    public static Func<string?>? Root { get; set; }
 
-    /// <summary>With the setting on, adds the silent file to <paramref name="wanted"/> for every sound of the role; false when it couldn't be written.</summary>
-    public static bool Mute(Dictionary<string, string> wanted, RoleFiles files)
+    private const string Folder = ".plappy";
+
+    /// <summary>
+    /// With the setting on, here or with <paramref name="others"/> taking part, adds the silent file to <paramref name="wanted"/> for every sound
+    /// of the role; false when it couldn't be written.
+    /// </summary>
+    public static bool Mute(Dictionary<string, string> wanted, RoleFiles files, bool others = false)
     {
-        if (!On || Folder is not { } folder)
+        if (!On && !others)
             return true;
         var paths = Found.GetValue(files, Paths);
         if (paths.Count == 0)
             return true;
-        if (Write(folder) is not { } silent)
+        if (Root?.Invoke() is not { } root || Write(Path.Combine(root, Folder)) is not { } silent)
             return false;
         foreach (var path in paths)
             wanted[path] = silent;
@@ -131,7 +136,7 @@ internal static partial class SilentSound
         {
             if (new FileInfo(path) is { Exists: true } there && there.Length == silence.Length)
                 return path;
-            Directory.CreateDirectory(folder);
+            Directory.CreateDirectory(folder).Attributes |= FileAttributes.Hidden;
             // Written beside it first: one cut off on the way never takes its place.
             File.WriteAllBytes(part, silence);
             File.Move(part, path, true);

@@ -168,6 +168,9 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
 
     public IReadOnlyList<Participant> People => people;
 
+    /// <summary>Whether someone taking part has the sounds muted, which goes for everyone (<see cref="SilentSound"/>).</summary>
+    public bool Muted { get; set; }
+
     public Participant? You => people.Find(person => person.You);
 
     public bool Ready => people.TrueForAll(person => person.State == Readiness.Ready);
@@ -691,8 +694,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
             wanted[book.PapPath(race, key)] = file;
         if (person.Ground is { } ground)
             wanted[book.PapPath(race, GroundSit.Key)] = ground;
-        if (!SilentSound.Mute(wanted, files))
-            log.Debug("Could not write the silent sound to Plappy's folder.");
+        if (!SilentSound.Mute(wanted, files, Muted))
+            log.Debug("Could not write the silent sound to Penumbra's folder.");
         return wanted;
     }
 

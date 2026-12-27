@@ -32,6 +32,7 @@ internal static class Changelog
             Entry("Fixed: With Instant Pose loaded, an animation on one character ran behind after a redraw in GPose."),
             Entry("The animation's speed and Slappy & Grabby's DPS speed now work together: Slappy's goes on top of the animation's."),
             Highlight("Plappy now needs Slappy & Grabby 0.1.1934 or newer, for playing with others, for DPS and for the control panel's buttons."),
+            Entry("Mute the animation's sounds now mutes for everyone: everybody taking part, and people watching through a sync plugin."),
             Entry("The DPS speed you set in Slappy & Grabby is kept when one animation goes straight on to the next."),
             Entry("Alone and in GPose, going straight from one animation to the next makes people vanish once, not twice."),
             Entry("The Move button works in GPose too: pick anyone in the animation and drag them. Moving someone with a posing plugin is kept as well. Both (or Everyone) moves the whole group."),

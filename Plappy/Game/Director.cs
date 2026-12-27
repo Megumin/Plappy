@@ -809,6 +809,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return;
         }
         session?.Pose(client.IsGPosing);
+        session?.Mute(config.MuteSounds);
+        on.Muted = session?.Muted == true;
         // It goes on by itself while GPose is open: its copies there are the player's to pose. Nothing can begin there, though.
         if (kind != Kind.GPose && client.IsGPosing)
         {
@@ -1366,7 +1368,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private void Answer(JoinStage at, string why)
     {
         if (session is { Host: false })
-            Send(PairPacket.Write(new JoinPacket(session.Id, at, why) { Place = ownSpot, Can = Can.All, Ask = session.Ask, Queue = session.OwnQueue, Posing = session.Posing }), [session.HostUid], session.Id, Title);
+            Send(PairPacket.Write(new JoinPacket(session.Id, at, why) { Place = ownSpot, Can = Can.All, Ask = session.Ask, Queue = session.OwnQueue, Posing = session.Posing, Mute = config.MuteSounds }), [session.HostUid], session.Id, Title);
     }
 
     private string? Send(string packet, string[] uids, string id, string? title)
