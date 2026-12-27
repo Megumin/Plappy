@@ -96,7 +96,12 @@ internal sealed partial class LibraryWindow
         if (animation.Roles.Count < 2)
             Tile.Badge(draw, FontAwesomeIcon.UserPlus, middle, palette.Warning);
         if (plays)
-            Paint.Icon(draw, FontAwesomeIcon.Play, new Vector2(top.X + side - 17 * scale, text.Y + 1.5f * line), Paint.Pink);
+        {
+            var beat = Motion.Beat(Motion.Id(item, 3), 1.1f);
+            var heart = new Vector2(top.X + side - 17 * scale, text.Y + 1.5f * line);
+            Hearts.Glow(draw, heart, (17 + 5 * beat) * scale, Paint.Fade(Paint.Pink, .45f + .35f * beat));
+            Hearts.Draw(draw, heart, (13 + 3.5f * beat) * scale, Paint.Mix(Paint.Pink, Vector4.One, .12f + .2f * beat));
+        }
 
         if (clicked && overStar)
             ToggleFavourite(animation.Id);
