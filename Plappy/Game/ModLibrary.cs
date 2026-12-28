@@ -21,7 +21,7 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
 
     private readonly CancellationTokenSource stop = new();
     private Dictionary<string, ModData> mods = new(StringComparer.OrdinalIgnoreCase);
-    // The animations of packs, by AnimRole.From.
+    // The animations of packs, by AnimRole.From, and what is in none of them by the folder.
     private Dictionary<string, ModData> entries = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, HashSet<string>> skeletons = [];
     private volatile Dictionary<long, List<string>>? sizes;
@@ -64,8 +64,9 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
 
     public ModData? Mod(string folder) => mods.GetValueOrDefault(folder);
 
-    /// <summary>What a role's files come from: its mod, or only its animation of a pack.</summary>
-    public ModData? Mod(AnimRole role) => role.Entry == null ? Mod(role.Mod) : entries.GetValueOrDefault(role.From());
+    /// <summary>What a role's files come from: its mod, or only its animation of a pack. One that is in none of a pack's animations isn't given theirs.</summary>
+    public ModData? Mod(AnimRole role) => entries.GetValueOrDefault(role.From()) is { } entry && (role.Entry != null || entry.Has(role.Key)) ? entry
+        : role.Entry == null ? Mod(role.Mod) : null;
 
     /// <summary>The folders of Penumbra's mod list that have animations somewhere inside, each before what is in it.</summary>
     public IReadOnlyList<string> Folders { get; private set; } = [];
@@ -240,7 +241,10 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
             stop.Token.ThrowIfCancellationRequested();
             var place = kept.Places.GetValueOrDefault(mod.Folder);
             words[mod.Folder] = ModWords.Of(mod, place);
-            foreach (var entry in mod.Entries())
+            var split = mod.Entries();
+            if (split.Count > 0)
+                entries[mod.Folder] = mod.Without(split);
+            foreach (var entry in split)
             {
                 var from = AnimRole.From(mod.Folder, entry.Entry!.Id);
                 (entries[from], words[from]) = (entry, ModWords.Of(entry, place));

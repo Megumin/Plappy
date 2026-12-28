@@ -162,9 +162,41 @@ internal static class PickupScenarios
         Same("b.scd", string.Join(", ", OptionPick.Extras(pack, @"C:\M", @"C:\M\b1.pap").Values.Select(Path.GetFileName)), "a partner's copy brings its own sounds");
         Same(0, OptionPick.Extras(pack, @"C:\M", @"C:\M\g1.pap").Count, "and nobody else's");
 
-        Same(0, Pack(Many("Pose", One("a", "Top", Two("a")), One("b", "Bottom", Two("b")), One("c", "Top slow", Two("c")), One("d", "Bottom slow", Two("d"))), Below("a", "Face", "Face", Option("Smile", Two("f")))).Entries().Count,
-            "options named after roles are no pack");
-        Same(0, Pack(Many("Pairs", One("b", "2 Gripped", Two("g")), One("c", "3 Lifted", Two("l")), One("d", "4 Bounce", Two("b")), One("e", "5 Lap", Two("p")))).Entries().Count, "nor is one with nothing under its options");
+    }
+
+    /// <summary>What makes a mod a pack is that its options have titles, however they are laid out.</summary>
+    public static void OtherPacks()
+    {
+        string Many(string name, params string[] options) => $$"""{ "Name": "{{name}}", "Type": "Multi", "Options": [ {{string.Join(", ", options)}} ] }""";
+        string[] Two(string file) => [Pap("emote/j_pose01_loop", file + "1.pap"), Pap("emote/j_pose02_loop", file + "2.pap")];
+        string Names(params string[] groups) => string.Join("; ", RoleGuess.Find(Named("Pack", "", groups)).Select(animation => $"{animation.Name}: {Said([animation])}"));
+        int Entries(params string[] groups) => Named("Mod", "", groups).Entries().Count;
+
+        Same("011 [Dom&Sub] Lap Dog (Dom-Gsit1/Sub-Gsit2): Role 1=j_pose01 + Role 2=j_pose02; 012 [Dom&Sub] Glomp: Role 1=j_pose01 + Role 2=j_pose02; 013 [Dom&Sub] Milking: Role 1=j_pose01 + Role 2=j_pose02; 014 Twerk: Ground sit 1=j_pose01",
+            Names(Many("Cuddles", Option("011 [Dom&Sub] Lap Dog (Dom-Gsit1/Sub-Gsit2)", Two("a")), Option("012 [Dom&Sub] Glomp", Two("b")), Option("013 [Dom&Sub] Milking", Two("c"))),
+                Many("Dances", Option("014 Twerk", Pap("emote/j_pose01_loop", "d.pap")), Option("015 Shake")), Many("Extras", Option("Music", "\"sound/a.scd\": \"a.scd\""))),
+            "a flat list of numbered checkboxes, also with both roles in their names");
+        Same(string.Join("; ", new[] { "Cowgirl", "Glomp", "Milking", "Lap Dog" }.Select(name => $"{name}: {name} Top=j_pose01 + {name} (Bottom)=j_pose02")),
+            Names(Many("Animations", [.. new[] { "Cowgirl", "Glomp", "Milking", "Lap Dog" }.SelectMany(name => new[] { Option($"{name} Top", Pap("emote/j_pose01_loop", name + "1.pap")), Option($"{name} (Bottom)", Pap("emote/j_pose02_loop", name + "2.pap")) })])),
+            "a checkbox per role");
+        Same("Cowgirl, Glomp, Milking, Lap Dog", string.Join(", ", RoleGuess.Find(Named("Pack", "", [.. new[] { "Cowgirl", "Glomp", "Milking", "Lap Dog" }.Select(name => Group(name, Option("Slow", Two(name + "s")), Option("Fast", Two(name + "f"))))]), new PeopleHint(true, 2))
+            .Select(animation => animation.Name)), "a group per animation");
+        Same(4, Entries(Group("Dance", Option("Shake", Pap("emote/dance01", "a.pap")), Option("Twerk", Pap("emote/dance02", "b.pap")), Option("Havana", Pap("emote/dance03", "c.pap")), Option("Hush", Pap("emote/dance03", "d.pap")))), "one of several at a time, on different emotes");
+
+        // Outside the list are four groups that would be a pack of their own.
+        var mixed = Named("Pack", "", [Many("Pairs", [.. new[] { "Cowgirl", "Glomp", "Milking", "Lap Dog" }.Select(name => Option(name, Two(name)))]),
+            .. new[] { "Shake", "Twerk", "Havana", "Hush" }.Select(name => Group(name, Option("Slow", Two(name + "s")), Option("Fast", Two(name + "f"))))]);
+        var known = mixed.Entries().Select(entry => entry.Entry!.Id).ToHashSet();
+        Same("4, True", $"{known.Count}, {RoleGuess.Find(mixed).SelectMany(animation => animation.Roles).All(role => role.Entry == null || known.Contains(role.Entry))}", "what is outside the list is not split again");
+        var rest = mixed.Without(mixed.Entries());
+        Same("True, False", $"{rest.Has("emote/j_pose01")}, {rest.Groups[0].Options.Any()}", "and has none of the list's files");
+        Same(5, Named("Pack", "", Many("Pairs", [.. new[] { "Glomp", "Glomp", "Milking", "Cowgirl", "Lap Dog" }.Select((name, i) => Option(name, Two(name + i)))])).Entries().Select(entry => entry.Entry!.Id).Distinct().Count(),
+            "two of the same name are two");
+
+        Same(0, Entries(Many("Pose", Option("Top", Two("a")), Option("Bottom", Two("b")), Option("Top slow", Two("c")), Option("Bottom slow", Two("d")))), "roles and speeds are no pack");
+        Same(0, Entries(Many("Top", Option("M Midlander", Two("a")), Option("F Miqo'te", Two("b")), Option("M Elezen", Two("c")), Option("F Au Ra", Two("d")), Option("Lalafell", Two("e")))), "nor are bodies");
+        Same(0, Entries(Group("Face", Option("Grin", Two("a")), Option("Pout", Two("b")), Option("Scoff", Two("c")), Option("Worry", Two("d")))), "nor faces, one at a time on the same emotes");
+        Same(0, Entries(Many("Poses", [.. Enumerable.Range(1, 6).Select(i => Option($"[Sit {i}] Relaxed Milking", Pap($"emote/s_pose0{i}_loop", i + ".pap")))])), "nor one animation on several poses");
     }
 
     public static void ThreePeople()

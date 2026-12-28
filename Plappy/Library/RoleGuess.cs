@@ -74,6 +74,30 @@ internal static partial class RoleGuess
     [GeneratedRegex(@"\b(?:(?:(?:no|without|with|w o|w) ?)?(?:sounds?|sfx|audio|voices?|va|moans?|noises?)(?: (?:on|off|muted|disabled))?|silent|silenced|soundless|muted?)\b(?<number> \d+$)?")]
     private static partial Regex SoundWord();
 
+    // What tells versions of one animation apart, or only says where or how it plays: no title is made of these.
+    [GeneratedRegex(@"\b(slow\w*|med|medium|mid|fast\w*|quick\w*|speed\w*|low|high|small\w*|short\w*|long\w*|light|heavy|height|size|scale\w*|bases?|based|options?|toggles?|select|version|alt|alternat\w*|default|core|all|other|more|races?|" +
+        @"loop\w*|start|end|poses?|cpose|sit\w*|gsit|csit|ground\w*|chair\w*|doze|bed|bench|stand\w*|idle\w*|on|off|yes|no|not?|none|with|without|and|or|for|the|a|x|vs|bulge|enabled?|mf|fm|expressions?|faces?|smile|smirk|eyes?|ears?|tail|arms?|hands?|legs?|anim\w*)\b", RegexOptions.IgnoreCase)]
+    private static partial Regex DetailWord();
+
+    /// <summary>What a name says besides bodies, roles, sounds, sizes and emotes: "Lap Dog", and nothing for "F Miqo'te" or "Top, fast".</summary>
+    public static string Title(string name)
+    {
+        // Some have the whole title in brackets.
+        return Bracketed().Replace(name, " ") is var plain && plain.Any(char.IsLetter) ? Of(plain) : Of(name);
+
+        static string Of(string text) => string.Join(' ', Words(DetailWord().Replace(SoundWord().Replace(Words(RoleWord().Replace(text.Replace("'", ""), " ")), " "), " ")).Split(' ')
+            .Where(word => word.Length > 1 && !word.All(char.IsDigit) && !OptionPick.IsBody(word)));
+    }
+
+    /// <summary>The one side a name is for ("Lap Dog Top"), or null, as for both ("Lap Dog [Dom&amp;Sub]").</summary>
+    public static string? Side(string name) => Said(name) is { Side: true } side ? side.Word : null;
+
+    /// <summary>A name without the side it is for.</summary>
+    public static string WithoutSide(string name) => Empty().Replace(SideWord().Replace(name, ""), "").Trim(' ', '-', ',', ':', '/') is { Length: > 0 } rest ? rest : name;
+
+    [GeneratedRegex(@"\(\s*\)|\[\s*\]|(?<=\s)\s+")]
+    private static partial Regex Empty();
+
     public static bool NamesRole(string option) => option.Length < 60 && RoleWord().Matches(option).Any(word => !PlaceWord().IsMatch(word.Value));
 
     public static bool IsOff(string option) => option.Length == 0 || OffName().IsMatch(option);
@@ -86,11 +110,21 @@ internal static partial class RoleGuess
     /// <param name="content">What tells one of the mod's files from another by what is in it; without it, their paths do.</param>
     public static List<PairAnimation> Find(ModData mod, PeopleHint? hint = null, Func<string, string?>? content = null)
     {
-        // A pack is as many mods as it has animations. One without a role in its names can say by its group ("Pairs") that it is for partners;
-        // how many differs from one to the next, so a folder's number doesn't count.
-        if (mod.Entries() is { Count: > 0 } entries)
-            return [.. entries.SelectMany(entry => Find(entry, hint is { Paired: false } ? hint : hint != null || PairedName().IsMatch(entry.Entry!.Category) ? PeopleHint.Holding(0) : null, content)),
-                .. Find(mod.Without(entries), hint, content)];
+        // A pack is as many mods as it has animations, and one more of what is in none of them.
+        var entries = mod.Entries();
+        return entries.Count == 0 ? Guess(mod, hint, content) : [.. entries.SelectMany(entry => Guess(entry, HintOf(entry, hint), content)), .. Guess(mod.Without(entries), hint, content)];
+    }
+
+    /// <summary>
+    /// An animation of a pack can say by its group ("Pairs") or by both sides in its name ("[Dom&amp;Sub] Glomp") that it is for partners. How many
+    /// differs from one to the next, so a folder's number doesn't count.
+    /// </summary>
+    private static PeopleHint? HintOf(ModData entry, PeopleHint? hint) =>
+        hint is { Paired: false } ? hint
+        : hint != null || PairedName().IsMatch(entry.Entry!.Category) || SideWord().Matches(entry.Name).Select(IsFirst).Distinct().Count() > 1 ? PeopleHint.Holding(0) : null;
+
+    private static List<PairAnimation> Guess(ModData mod, PeopleHint? hint, Func<string, string?>? content)
+    {
         var parts = new List<Part> { Of(null, mod.Default) };
         foreach (var group in mod.Groups)
             foreach (var option in group.Kind == GroupKind.Combining ? group.Containers : group.Options)
