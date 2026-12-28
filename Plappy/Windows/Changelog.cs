@@ -37,6 +37,7 @@ internal static class Changelog
             Entry("Alone and in GPose, going straight from one animation to the next makes people vanish once, not twice."),
             Entry("The Move button works in GPose too: pick anyone in the animation and drag them. Moving someone with a posing plugin is kept as well. Both (or Everyone) moves the whole group."),
             Entry("A sensitivity slider under the pad, the lever and the dial sets how far they move and turn."),
+            Entry("In the settings, Each folder under Partner folders lets you say how many people each of your Penumbra folders holds."),
             Entry("In GPose, Save places keeps where everyone stands with the animation."),
             Entry("In GPose, the cast stays as you pick another animation."),
             Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),
@@ -55,6 +56,8 @@ internal static class Changelog
             Entry("Fixed: Opening GPose during an animation with a DPS could restart it on your GPose copies."),
             Entry("Fixed: With three or more people, a place you saved while joining could keep an animation from starting when someone else started it."),
             Entry("Fixed: A changed client of someone you play with could swap the running animation for another one without you being asked again."),
+            Entry("Fixed: One motion put on several emotes was listed as pairs of them instead of one person's animation."),
+            Entry("Fixed: Some solo animations were listed as partner ones, for example because an option says where a limb is (\"Hands Behind Back\")."),
         ]),
         new("1.0.2",
         [
