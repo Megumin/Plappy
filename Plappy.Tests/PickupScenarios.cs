@@ -125,6 +125,48 @@ internal static class PickupScenarios
         Check(kitties is [{ Roles: [{ KeyByHand: true, Variants.Count: 3 }, { KeyByHand: true, Variants.Count: 3 }] }], "options that hold every pose are bodies, not roles");
     }
 
+    /// <summary>A pack with a checkbox per animation and the options of each under its checkbox: an animation each, though most are on the same emotes.</summary>
+    public static void NestedPacks()
+    {
+        string One(string id, string name, params string[] files) => $$"""{ "Id": "{{id}}", "Name": "{{name}}", "Files": { {{string.Join(", ", files)}} } }""";
+        string Many(string name, params string[] options) => $$"""{ "Name": "{{name}}", "Type": "Multi", "Options": [ {{string.Join(", ", options)}} ] }""";
+        string Below(string parent, string name, string title, params string[] options) =>
+            $$"""{ "Name": "{{name}}", "DisplayName": "{{title}}", "ParentSetting": "{{parent}}", "Priority": 9, "Type": "Single", "Options": [ {{string.Join(", ", options)}} ] }""";
+        string[] Two(string file) => [Pap("emote/j_pose01_loop", file + "1.pap"), Pap("emote/j_pose02_loop", file + "2.pap")];
+        ModData Pack(params string[] groups) => Named("Pack", Pap("emote/loop_emot30_loop", "always.pap"), groups);
+
+        var sounds = Many("Sounds", One("s", "Sounds", "\"sound/a.scd\": \"a.scd\""));
+        var pack = Pack(sounds,
+            Many("Solo", One("a", "1 Wiggle", Pap("emote/j_pose01_loop", "w.pap"))),
+            Many("Pairs", One("b", "2 Gripped", Two("g")), One("c", "3 Lifted", Two("l")), One("d", "4 Bounce", Two("b"))),
+            Below("c", "3 Lifted - Speed", "Speed", Option("Slow", Two("slow")), Option("Fast", Two("fast"))),
+            Below("d", "4 Bounce - Sound", "Sound", Option("Loud", "\"sound/b.scd\": \"b.scd\"")));
+        var found = RoleGuess.Find(pack);
+        Same("1 Wiggle: Ground sit 1=j_pose01; 2 Gripped: Role 1=j_pose01 + Role 2=j_pose02; 3 Lifted: Role 1=j_pose01 + Role 2=j_pose02; 4 Bounce: Role 1=j_pose01 + Role 2=j_pose02; Pack: Loop emot30=loop_emot30",
+            string.Join("; ", found.Select(animation => $"{animation.Name}: {Said([animation])}")), "an animation per checkbox by its name, and what is always on");
+        Same(5, found.Select(animation => animation.Id).Distinct().Count(), "with an id each");
+        Same("False, True, True, True, False", string.Join(", ", found.Select(animation => animation.Paired)), "for partners as their group says");
+        Check(found.TrueForAll(animation => animation.Source == "Pack"), "all from the pack");
+        Same(1, RoleGuess.Find(pack, new PeopleHint(true, 3)).Count(animation => animation.Name == "2 Gripped"), "a folder's number of people isn't for every one of them");
+
+        string Plays(string entry, Dictionary<string, List<string>>? on = null)
+        {
+            var from = pack.Entries().Single(each => each.Entry!.Id == entry);
+            var files = OptionPick.Files(from, @"C:\M", found.Single(animation => animation.Roles[0].Entry == entry).Roles[0], Race.Of("c0101")!, null, on)!;
+            return string.Join(", ", files.Extra.Values.Prepend(files.Main).Select(Path.GetFileName));
+        }
+        Same("g1.pap", Plays("b"), "its own file, not another's on the same emote");
+        Same("g1.pap", Plays("b", new() { ["Pairs"] = ["3 Lifted"], ["3 Lifted - Speed"] = ["Fast"] }), "also when another is on in the collection");
+        Same("fast1.pap", Plays("c", new() { ["Pairs"] = ["3 Lifted"], ["3 Lifted - Speed"] = ["Fast"] }), "and the options under it as they are set");
+        Same("b1.pap, b.scd, a.scd", string.Join(", ", Plays("d", new() { ["Sounds"] = ["Sounds"], ["4 Bounce - Sound"] = ["Loud"] }).Split(", ").Order().Reverse().OrderByDescending(file => file == "b1.pap")), "with its sounds and those for all");
+        Same("b.scd", string.Join(", ", OptionPick.Extras(pack, @"C:\M", @"C:\M\b1.pap").Values.Select(Path.GetFileName)), "a partner's copy brings its own sounds");
+        Same(0, OptionPick.Extras(pack, @"C:\M", @"C:\M\g1.pap").Count, "and nobody else's");
+
+        Same(0, Pack(Many("Pose", One("a", "Top", Two("a")), One("b", "Bottom", Two("b")), One("c", "Top slow", Two("c")), One("d", "Bottom slow", Two("d"))), Below("a", "Face", "Face", Option("Smile", Two("f")))).Entries().Count,
+            "options named after roles are no pack");
+        Same(0, Pack(Many("Pairs", One("b", "2 Gripped", Two("g")), One("c", "3 Lifted", Two("l")), One("d", "4 Bounce", Two("b")), One("e", "5 Lap", Two("p")))).Entries().Count, "nor is one with nothing under its options");
+    }
+
     public static void ThreePeople()
     {
         var mod = Named("[K] Threesome (Animation)", $"{Pap("emote/dance_elezen", "a.pap")}, {Pap("emote/dance_female", "c.pap")}, {Pap("emote/dance_male", "d.pap")}",

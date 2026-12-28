@@ -12,7 +12,7 @@ namespace Plappy.Game;
 internal sealed class ModLibrary(string cacheFile, Configuration config, PenumbraLink penumbra, IFramework framework, IPluginLog log) : IDisposable
 {
     private sealed record Result(Dictionary<string, ModData> Mods, Dictionary<string, string> Places, Dictionary<string, HashSet<string>> Skeletons,
-        List<PairAnimation> Found, Dictionary<string, ModWords> Words);
+        Dictionary<string, ModData> Entries, List<PairAnimation> Found, Dictionary<string, ModWords> Words);
 
     // A burst of changes (an import, a mass delete) is one scan.
     private const int Settle = 1500;
@@ -21,6 +21,8 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
 
     private readonly CancellationTokenSource stop = new();
     private Dictionary<string, ModData> mods = new(StringComparer.OrdinalIgnoreCase);
+    // The animations of packs, by AnimRole.From.
+    private Dictionary<string, ModData> entries = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, HashSet<string>> skeletons = [];
     private volatile Dictionary<long, List<string>>? sizes;
     private Dictionary<string, string> places = new(StringComparer.OrdinalIgnoreCase);
@@ -61,6 +63,9 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
     }
 
     public ModData? Mod(string folder) => mods.GetValueOrDefault(folder);
+
+    /// <summary>What a role's files come from: its mod, or only its animation of a pack.</summary>
+    public ModData? Mod(AnimRole role) => role.Entry == null ? Mod(role.Mod) : entries.GetValueOrDefault(role.From());
 
     /// <summary>The folders of Penumbra's mod list that have animations somewhere inside, each before what is in it.</summary>
     public IReadOnlyList<string> Folders { get; private set; } = [];
@@ -229,23 +234,29 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
     {
         var found = new List<PairAnimation>();
         var words = new Dictionary<string, ModWords>(StringComparer.OrdinalIgnoreCase);
+        var entries = new Dictionary<string, ModData>(StringComparer.OrdinalIgnoreCase);
         foreach (var mod in read.Values)
         {
             stop.Token.ThrowIfCancellationRequested();
             var place = kept.Places.GetValueOrDefault(mod.Folder);
             words[mod.Folder] = ModWords.Of(mod, place);
+            foreach (var entry in mod.Entries())
+            {
+                var from = AnimRole.From(mod.Folder, entry.Entry!.Id);
+                (entries[from], words[from]) = (entry, ModWords.Of(entry, place));
+            }
             try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders, chosen), file => kept.Motion(Path.Combine(mod.Folder, file), Havok.Motion))); }
             catch (Exception e) { log.Warning(e, $"Skipped {mod.Folder}."); }
         }
         RoleGuess.Match(found);
-        return new Result(read, kept.Places, kept.Skeletons(), found, words);
+        return new Result(read, kept.Places, kept.Skeletons(), entries, found, words);
     }
 
     private Task Publish(Result result, int mine) => framework.RunOnFrameworkThread(() =>
     {
         if (mine != generation || stop.IsCancellationRequested)
             return;
-        mods = result.Mods;
+        (mods, entries) = (result.Mods, result.Entries);
         places = result.Places;
         Folders = [.. result.Places.Values.SelectMany(Above).Distinct().OrderBy(path => path.Replace('/', '\u0001'), StringComparer.OrdinalIgnoreCase)];
         skeletons = result.Skeletons;

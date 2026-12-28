@@ -10,11 +10,20 @@ internal enum GroupKind
 }
 
 /// <summary>One option of a mod (or its default files): game path to the file inside the mod's folder.</summary>
-internal sealed record ModOption(string Name, int Priority, IReadOnlyDictionary<string, string> Files);
+/// <param name="Id">Penumbra's own id for it, which a rename keeps; empty for one without.</param>
+internal sealed record ModOption(string Name, int Priority, IReadOnlyDictionary<string, string> Files, string Id = "");
 
 /// <summary>An option group. For a combining group <see cref="Containers"/> are its 2^n combinations, indexed by the picked options' bits.</summary>
-internal sealed record ModGroup(string Name, GroupKind Kind, int Priority, ulong Default, IReadOnlyList<ModOption> Options, IReadOnlyList<ModOption> Containers)
+/// <param name="Parent">The id of the option it is shown under in Penumbra, or empty.</param>
+/// <param name="Title">What Penumbra shows in place of its name, or empty.</param>
+internal sealed record ModGroup(string Name, GroupKind Kind, int Priority, ulong Default, IReadOnlyList<ModOption> Options, IReadOnlyList<ModOption> Containers, string Parent = "", string Title = "")
 {
+    /// <summary>Its name as the user reads it. Settings go by <see cref="Name"/>.</summary>
+    public string Shown() => Title.Length > 0 ? Title : Name;
+
+    /// <summary>What holds its files: its options, or a combining group's combinations.</summary>
+    public IReadOnlyList<ModOption> Holders() => Kind == GroupKind.Combining ? Containers : Options;
+
     /// <summary>The options the mod's author picked by default.</summary>
     public List<string> DefaultPicks() => Kind == GroupKind.Single
         ? Options.Count == 0 ? [] : [Options[(int)Math.Min(Default, (ulong)Options.Count - 1)].Name]
@@ -36,12 +45,19 @@ internal sealed record ModGroup(string Name, GroupKind Kind, int Priority, ulong
     }
 }
 
+/// <summary>One animation of a pack: the id of the option that turns it on, the pack's name, and the group it is in.</summary>
+internal sealed record PackEntry(string Id, string Pack, string Category);
+
 /// <summary>
 /// The files of a Penumbra mod, read from its meta.json (file version 4: everything in one file). Nothing is written. No game access: the
 /// offline tests compile this file.
 /// </summary>
-internal sealed record ModData(string Folder, string Name, string Author, ModOption Default, IReadOnlyList<ModGroup> Groups)
+/// <param name="Entry">Set when this is only one animation of a pack: see <see cref="Entries"/>.</param>
+internal sealed record ModData(string Folder, string Name, string Author, ModOption Default, IReadOnlyList<ModGroup> Groups, PackEntry? Entry = null)
 {
+    // Fewer options than this with groups of their own are rather versions or parts of one animation.
+    private const int PackSize = 4;
+
     private static readonly JsonDocumentOptions Lenient = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip };
 
     /// <summary>The mod in <paramref name="directory"/>; null for one in a layout older than Penumbra 1.7's.</summary>
@@ -65,6 +81,67 @@ internal sealed record ModData(string Folder, string Name, string Author, ModOpt
         return new ModData(folder, Text(root, "Name") is { Length: > 0 } name ? name : folder, Text(root, "Author"), new ModOption("Default", 0, files), groups);
     }
 
+    /// <summary>
+    /// The animations of a pack, each as if it were a mod of its own; empty for any other mod. A pack turns each on with an option of a multi
+    /// group and has the groups that belong to one under its option. An entry has that option, what is under it, and the groups without
+    /// animations that are for all of them, such as one for the sounds. The names of the groups stay, so the collection's settings fit.
+    /// </summary>
+    public List<ModData> Entries()
+    {
+        if (Entry != null)
+            return [];
+        var under = Groups.Where(group => group.Parent.Length > 0).ToLookup(group => group.Parent, StringComparer.OrdinalIgnoreCase);
+        if (under.Count == 0)
+            return [];
+        var top = Groups.Where(group => group.Parent.Length == 0).Select(group => (Group: group, Options: group.Options.Select(option => (Option: option, Under: Under(option))).ToList())).ToList();
+        var entries = top.Where(row => row.Group.Kind == GroupKind.Multi).SelectMany(row => row.Options.Select(option => (row.Group, option.Option, option.Under)))
+            .Where(row => row.Option.Id.Length > 0 && (Animates(row.Option) || row.Under.Exists(HasAnimation))).ToList();
+        // Options named after roles are the halves of one animation.
+        if (entries.Count < PackSize || !entries.Exists(entry => entry.Under.Count > 0) || entries.Count(entry => RoleGuess.NamesRole(entry.Option.Name)) * 2 >= entries.Count)
+            return [];
+        var shared = top.Where(row => !HasAnimation(row.Group) && !row.Options.Exists(option => option.Under.Exists(HasAnimation)))
+            .SelectMany(row => row.Options.SelectMany(option => option.Under).Prepend(row.Group)).ToHashSet();
+        // What is always on is a part of each, but for the animations in it: those are the pack's own.
+        var always = Default with { Files = Default.Files.Where(file => AnimPaths.Parse(file.Key) == null).ToDictionary(file => file.Key, file => file.Value) };
+        return [.. entries.Select(entry =>
+        {
+            var own = entry.Under.Concat(shared).ToHashSet();
+            return this with
+            {
+                Name = entry.Option.Name,
+                Default = always,
+                Groups = [.. Groups.Where(group => group == entry.Group || own.Contains(group)).Select(group => group == entry.Group ? group with { Options = [entry.Option], Default = 0 } : group)],
+                Entry = new PackEntry(entry.Option.Id, Name, entry.Group.Shown()),
+            };
+        })];
+
+        // Groups can be under options of groups that are under one themselves.
+        List<ModGroup> Under(ModOption option)
+        {
+            var found = new List<ModGroup>();
+            var open = new Queue<ModOption>([option]);
+            while (open.TryDequeue(out var next))
+                foreach (var group in next.Id.Length == 0 ? [] : under[next.Id].Where(group => !found.Contains(group)).ToList())
+                {
+                    found.Add(group);
+                    foreach (var each in group.Options)
+                        open.Enqueue(each);
+                }
+            return found;
+        }
+    }
+
+    /// <summary>The mod without the animations of its <see cref="Entries"/>, for those that are in none.</summary>
+    public ModData Without(List<ModData> entries)
+    {
+        var (options, groups) = (entries.Select(entry => entry.Entry!.Id).ToHashSet(), entries.SelectMany(entry => entry.Groups).Select(group => group.Name).ToHashSet());
+        return this with { Groups = [.. Groups.Select(group => groups.Contains(group.Name) ? group with { Options = [.. group.Options.Where(option => group.Parent.Length == 0 && !options.Contains(option.Id))], Containers = [] } : group)] };
+    }
+
+    private static bool Animates(ModOption option) => option.Files.Keys.Any(path => AnimPaths.Parse(path) != null);
+
+    private static bool HasAnimation(ModGroup group) => group.Holders().Any(Animates);
+
     private static ModGroup? Group(JsonElement node)
     {
         GroupKind? kind = Text(node, "Type") switch
@@ -78,7 +155,7 @@ internal sealed record ModData(string Folder, string Name, string Author, ModOpt
             return null;
         var settings = node.TryGetProperty("DefaultSettings", out var picks) && picks.ValueKind == JsonValueKind.Number && picks.TryGetUInt64(out var value) ? value : 0;
         return new ModGroup(Text(node, "Name"), known, Number(node, "Priority"), settings, Options(node, "Options"),
-            known == GroupKind.Combining ? Options(node, "Containers") : []);
+            known == GroupKind.Combining ? Options(node, "Containers") : [], Text(node, "ParentSetting"), Text(node, "DisplayName"));
     }
 
     private static List<ModOption> Options(JsonElement node, string property)
@@ -86,7 +163,7 @@ internal sealed record ModData(string Folder, string Name, string Author, ModOpt
         var options = new List<ModOption>();
         if (node.TryGetProperty(property, out var list) && list.ValueKind == JsonValueKind.Array)
             foreach (var option in list.EnumerateArray())
-                options.Add(new ModOption(Text(option, "Name"), Number(option, "Priority"), Files(option)));
+                options.Add(new ModOption(Text(option, "Name"), Number(option, "Priority"), Files(option), Text(option, "Id")));
         return options;
     }
 
