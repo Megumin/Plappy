@@ -1,10 +1,9 @@
 namespace Plappy.Library;
 
-/// <summary>What a new GPose partner is made from.</summary>
+/// <summary>What a new partner is made from. Never someone else who is there: nobody is copied but you.</summary>
 internal enum CastKind
 {
     You,
-    Target,
     Preset,
     Mcdf,
 }

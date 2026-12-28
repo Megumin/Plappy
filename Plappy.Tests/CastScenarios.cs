@@ -6,7 +6,7 @@ namespace Plappy.Tests;
 internal static class CastScenarios
 {
     private static readonly CastPick You = new CastPick.You();
-    private static readonly CastSource Copy = new(CastKind.You), Target = new(CastKind.Target);
+    private static readonly CastSource Copy = new(CastKind.You), Preset = new(CastKind.Preset, Guid.NewGuid());
 
     private static CastPick Actor(int index) => new CastPick.Actor(index, 0x1000 + index);
 
@@ -15,7 +15,7 @@ internal static class CastScenarios
     public static void Problems()
     {
         Same(null, CastPlan.Problem([You, Actor(201), New(Copy), New(Copy)]), "you, an actor and two copies");
-        Same(null, CastPlan.Problem([New(Copy), New(Target)]), "you needn't take a role");
+        Same(null, CastPlan.Problem([New(Copy), New(Preset)]), "you needn't take a role");
         Same("This animation has no roles.", CastPlan.Problem([]), "nobody");
         Same("You can take one role only.", CastPlan.Problem([You, New(Copy), You]), "you twice");
         Same("Everyone can take one role only.", CastPlan.Problem([Actor(201), You, Actor(201)]), "an actor twice");
@@ -43,7 +43,7 @@ internal static class CastScenarios
         Seat("0:-1, 1:7", [You, New(Copy)], [(7, Copy)], "one that stands is used again");
         Seat("0:7, 1:spawn You", [New(Copy), New(Copy)], [(7, Copy)], "for one role only");
         Seat("0:7, 1:8, 2:spawn You", [New(Copy), New(Copy), New(Copy)], [(7, Copy), (8, Copy)], "the first ones first");
-        Seat("0:9, 1:7, 2:spawn Target", [New(two), New(one), New(Target)], [(7, one), (8, Copy), (9, two)], "each by its source, in any order");
+        Seat("0:9, 1:7, 2:spawn Preset", [New(two), New(one), New(Preset)], [(7, one), (8, Copy), (9, two)], "each by its source, in any order");
         Check(CastPlan.Assign([New(one)], [(7, two)])[0] == new CastSeat(-1, one), "another preset is another partner");
 
         var file = new CastSource(CastKind.Mcdf, File: @"C:\Looks\Miqo.mcdf");
@@ -59,7 +59,7 @@ internal static class CastScenarios
     {
         Same(2, CastPlan.Anchor([New(Copy), Actor(201), You]), "you, wherever you are");
         Same(1, CastPlan.Anchor([New(Copy), Actor(201), Actor(202)]), "else the first scene actor");
-        Same(0, CastPlan.Anchor([New(Copy), New(Target)]), "else the first new partner");
+        Same(0, CastPlan.Anchor([New(Copy), New(Preset)]), "else the first new partner");
         Same(-1, CastPlan.Anchor([]), "nobody");
     }
 }

@@ -57,9 +57,9 @@ internal class CastActor(int id, CastSource source, string name, string label)
 }
 
 /// <summary>
-/// The partners Plappy added: copies of someone there, the user's presets, and MCDF files. They are for where they were added, in GPose or outside
+/// The partners Plappy added: copies of you, your presets, and MCDF files. They are for where they were added, in GPose or outside
 /// it, and go as that changes. Each is made, drawn and dressed a few steps a tick, and what was put on it is remembered for it alone, to be taken
-/// back as it goes. A copy stays tied to who it was copied from: Penumbra, Glamourer and Customize+ take it for them, so it looks the same at no
+/// back as it goes. A copy stays tied to you: Penumbra, Glamourer and Customize+ take it for you, so it looks the same at no
 /// cost, until it needs something of its own. The preset part is Instant Edit's <c>PartnerService</c>, the MCDF part Instant Pose's
 /// <c>ActorSpawns</c>. Framework thread only.
 /// </summary>
@@ -68,7 +68,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
 {
     private sealed class Member(int id, CastSource source, string name, string label) : CastActor(id, source, name, label)
     {
-        // The actor it is a copy of, or that a preset or an MCDF is made from.
+        // You, as it was made: what it is a copy of, or a preset or an MCDF is put on.
         public (int Index, nint Address) Original;
         // Whether it was added in GPose.
         public bool Posed;
@@ -96,7 +96,7 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         public bool Redraws, Redrawn, Gone, Grounded;
         public readonly List<string> Missing = [];
 
-        public bool Copies => Source.Kind is CastKind.You or CastKind.Target;
+        public bool Copies => Source.Kind == CastKind.You;
     }
 
     // Penumbra lists the files of a collection it just began to use in its next update; an actor drawn before that shows the game's own.
@@ -150,21 +150,14 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
     private Member? At(int index) => index < 0 ? null : members.Find(member => member.Index == index && spawner.At(index) is var actor && actor != null && (nint)actor == member.Address);
 
     /// <summary>
-    /// The actor a new partner is made from: <paramref name="you"/>, or for a copy of your target that one (in GPose its copy), and you without
-    /// one. A partner of Plappy's own that was copied from someone stands for them.
+    /// Whether a partner is what its source gives now. A copy with a design the settings don't name any more isn't, nor is one from a preset or
+    /// an MCDF that was changed since.
     /// </summary>
-    public int From(CastSource source, int you, int target) =>
-        source.Kind != CastKind.Target || target < 0 ? you : At(target) is { Copies: true } copy && Holds(copy.Original) ? copy.Original.Index : target;
-
-    /// <summary>
-    /// Whether a partner is what its source gives now. A copy of an earlier target, or with a design the settings don't name any more, isn't; nor
-    /// is one from a preset or an MCDF that was changed since.
-    /// </summary>
-    public bool Fits(CastActor actor, int you, int target) => actor is Member member && member.Source.Kind switch
+    public bool Fits(CastActor actor, int you) => actor is Member member && member.Source.Kind switch
     {
         CastKind.Preset => member.Preset == presets.Find(member.Source.Preset),
         CastKind.Mcdf => File.Exists(member.Source.File) && member.Saved == Saved(member.Source.File),
-        _ => member.Design == config.Design && member.Original.Address == objects.GetObjectAddress(From(member.Source, you, target)),
+        _ => member.Design == config.Design && member.Original.Address == objects.GetObjectAddress(you),
     };
 
     private static DateTime Saved(string file)
@@ -175,9 +168,9 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
 
     /// <summary>
     /// Why partners from these sources couldn't be added once <paramref name="leaving"/> are gone, as far as that is known before; null when they
-    /// can. Whether the scene has room for another actor only shows as one is made. The indexes are as for <see cref="Add"/>.
+    /// can. Whether the scene has room for another actor only shows as one is made. The index is as for <see cref="Add"/>.
     /// </summary>
-    public Refusal? Refuses(IReadOnlyList<CastSource> added, IReadOnlyCollection<CastActor> leaving, int you, int target)
+    public Refusal? Refuses(IReadOnlyList<CastSource> added, IReadOnlyCollection<CastActor> leaving, int you)
     {
         if (added.Count == 0)
             return null;
@@ -189,8 +182,8 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         {
             if (Gone(source) is { } gone)
                 return new Refusal(gone, Cause.Flaw);
-            if (source.Kind is CastKind.You or CastKind.Target && From(source, you, target) is var from && ActorPlayer.Body(player.At(from)) == null)
-                return ActorPlayer.Skeleton(player.At(from)) == null ? new Refusal("Who is to be copied isn't drawn yet.", Cause.Passing) : new Refusal(OnlyAdults, Cause.User);
+            if (source.Kind == CastKind.You && ActorPlayer.Body(player.At(you)) == null)
+                return ActorPlayer.Skeleton(player.At(you)) == null ? new Refusal("Your character isn't here yet.", Cause.Passing) : new Refusal(OnlyAdults, Cause.User);
             if (source.Kind != CastKind.Preset || presets.Find(source.Preset) is not { } preset)
                 continue;
             if (Unfit(preset) is { } unfit)
@@ -227,10 +220,10 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         : source.Kind == CastKind.Mcdf && !File.Exists(source.File) ? "The MCDF file isn't there any more." : null;
 
     /// <summary>
-    /// Adds a partner, who is ready some frames later. <paramref name="you"/>: your index, in GPose your copy's. <paramref name="target"/>: the
-    /// target's, or -1. The partner, or why there is none.
+    /// Adds a partner, who is ready some frames later. <paramref name="you"/>: your index, in GPose your copy's. The partner, or why there is
+    /// none.
     /// </summary>
-    public (CastActor? Actor, string? Problem) Add(CastSource source, int you, int target)
+    public (CastActor? Actor, string? Problem) Add(CastSource source, int you)
     {
         if (Problem is { } closed)
             return (null, closed);
@@ -246,7 +239,6 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
         var name = Names.FirstOrDefault(name => !Here(name));
         if (members.Count >= CastPlan.MostNew || name == null)
             return (null, TooMany);
-        var from = From(source, you, target);
         if (Gone(source) is { } gone)
             return (null, gone);
         PartnerPreset? preset = null;
@@ -265,12 +257,12 @@ internal sealed unsafe class Cast(Configuration config, PresetBook presets, Part
                 label = Path.GetFileNameWithoutExtension(source.File);
                 break;
             default:
-                if (ActorPlayer.Body(player.At(from)) == null)
+                if (ActorPlayer.Body(player.At(you)) == null)
                     return (null, OnlyAdults);
-                label = from == you ? "Copy of you" : $"Copy of {objects[from]?.Name.TextValue}";
+                label = "Copy of you";
                 break;
         }
-        var made = new Member(++lastId, source, name, Unlike(label)) { Preset = preset, Original = (from, objects.GetObjectAddress(from)), Posed = client.IsGPosing };
+        var made = new Member(++lastId, source, name, Unlike(label)) { Preset = preset, Original = (you, objects.GetObjectAddress(you)), Posed = client.IsGPosing };
         members.Add(made);
         if (source.Kind == CastKind.Mcdf)
         {

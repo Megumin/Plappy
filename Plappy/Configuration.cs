@@ -2,13 +2,6 @@ using Dalamud.Configuration;
 
 namespace Plappy;
 
-/// <summary>Whose body the partner Plappy spawns in GPose is copied from.</summary>
-public enum PartnerSource
-{
-    You,
-    Target,
-}
-
 [Serializable]
 public sealed class Configuration : IPluginConfiguration
 {
@@ -50,9 +43,7 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>How far the panel's pad, lever and dial move and turn: 1 is their usual.</summary>
     public float MoveSensitivity { get; set; } = 1;
 
-    public PartnerSource Partner { get; set; }
-
-    /// <summary>The Glamourer design a spawned partner wears; empty for the look they were copied with.</summary>
+    /// <summary>The Glamourer design a copy of you wears; empty for the look it was copied with.</summary>
     public Guid Design { get; set; }
 
     /// <summary>The MCDF files last picked for a partner in GPose (<see cref="Library.RecentFiles"/>).</summary>

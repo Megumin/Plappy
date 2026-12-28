@@ -48,17 +48,8 @@ internal sealed unsafe partial class Director
     /// <summary>Whether you are in GPose while an animation goes on outside it.</summary>
     public bool Aside => stage != null && kind != Kind.GPose && client.IsGPosing;
 
-    /// <summary>Whom a copy of your target would be of now; -1 for you.</summary>
-    public (int Index, nint Address) WhoIsCopied()
-    {
-        var you = YourIndex();
-        var whom = cast.From(new CastSource(CastKind.Target), you, Target());
-        return whom < 0 || whom == you ? (-1, 0) : (whom, objects.GetObjectAddress(whom));
-    }
-
     /// <summary>Whether everyone a request is for is still there. Whoever gets their place in the game later is someone else.</summary>
-    public bool StillThere(PlayRequest request) => request.Picks?.OfType<CastPick.Actor>().All(Holds) != false &&
-        (request.Target is not { Index: >= 0 } whom || objects.GetObjectAddress(whom.Index) == whom.Address);
+    public bool StillThere(PlayRequest request) => request.Picks?.OfType<CastPick.Actor>().All(Holds) != false;
 
     /// <summary>Why nothing can begin just now, whatever it is; null when it can.</summary>
     public string? Unable => !penumbra.Ready ? "Penumbra isn't running." : client.IsGPosing ? null : Blocked();

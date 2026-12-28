@@ -472,16 +472,8 @@ internal static class PlayQueueScenarios
         Same("Enter GPose first.", table.Queue.Add(Posed("a", new CastPick.Actor(205, 5)), "a", 0), "someone in the scene can only be asked for there");
         table.Director.InGPose = true;
         Add(table, 0, Posed("actor", new CastPick.You(), new CastPick.Actor(205, 5)));
-        table.Director.Target = (206, 6);
-        Add(table, 0, Posed("copy", new CastPick.You(), new CastPick.New(new CastSource(CastKind.Target))));
-        table.Director.Target = (-1, 0);
-        Add(table, 0, Posed("own", new CastPick.You(), new CastPick.New(new CastSource(CastKind.Target))), Posed("preset", new CastPick.New(new CastSource(CastKind.Preset, Guid.NewGuid()))));
-        table.Queue.Move(table.Id("copy"), -1);
-        table.Queue.Start();
-        Same((206, (nint)6), table.Starter.Tried[0].Target, "a copy of the target is of whom it was at the add");
-        table.Director.End(Ended.Problem, "no");
-        table.Queue.Tick();
-        table.Notices.Clear();
+        Add(table, 0, Posed("other", new CastPick.You(), new CastPick.Actor(206, 6)));
+        Add(table, 0, Posed("own", new CastPick.You(), new CastPick.New(new CastSource(CastKind.You))), Posed("preset", new CastPick.New(new CastSource(CastKind.Preset, Guid.NewGuid()))));
         table.Director.InGPose = false;
         table.Queue.Tick();
         table.Queue.Tick();

@@ -44,7 +44,7 @@ public sealed class Plugin : IDalamudPlugin
     private readonly BridgeTools? bridge;
 
     public Plugin(IDalamudPluginInterface pi, ICommandManager commands, IFramework framework, IClientState client, IObjectTable objects, IDataManager data, IGameInteropProvider interop,
-        ITargetManager targets, IGamepadState gamepad, ITextureProvider textures, ITextureReadbackProvider readback, IGameGui gui,
+        IGamepadState gamepad, ITextureProvider textures, ITextureReadbackProvider readback, IGameGui gui,
         ICondition conditions, INotificationManager notifications, IPluginLog log)
     {
         (this.pi, this.commands, this.framework, this.notifications, this.log) = (pi, commands, framework, notifications, log);
@@ -68,7 +68,7 @@ public sealed class Plugin : IDalamudPlugin
         var presets = new PresetBook(Path.Combine(folder, "partner-presets.json"), Path.Combine(folder, "..", "InstantEdit", "partner-presets.json"));
         var sizes = new SizesLink(pi, log);
         cast = new Cast(config, presets, new PartnerSpawner(client, conditions, interop, log), penumbra, mods, glamourer, sizes, player, objects, client, log);
-        director = new Director(config, store, book, penumbra, mods, slappy, heels, cast, player, new GroundSit(book, penumbra, data, log), new MoveKeys(gamepad), objects, client, conditions, targets, log);
+        director = new Director(config, store, book, penumbra, mods, slappy, heels, cast, player, new GroundSit(book, penumbra, data, log), new MoveKeys(gamepad), objects, client, conditions, log);
         wires = new WireMaker(Path.Combine(folder, "wireframes"), director, penumbra, mods, data, player, log);
         pictures = new Pictures(Path.Combine(folder, "pictures"), textures);
         job = new PictureJob(config, director, wires, player, pictures, store, gui, textures, readback, client, log);

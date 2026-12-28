@@ -81,13 +81,11 @@ internal sealed class PlayQueue(Director director, Starter starter, PictureJob j
     /// <summary>What one of your entries plays, or null: the others don't tell that of theirs.</summary>
     public PlayRequest? Request(string id) => own.Find(one => one.Entry.Id == id)?.Request;
 
-    /// <summary>Adds an entry at the end; why not, or null. A copy of your target will be of whoever that is now.</summary>
+    /// <summary>Adds an entry at the end; why not, or null.</summary>
     public string? Add(PlayRequest request, string title, int wait)
     {
         if (own.Count >= MostEntries)
             return "The playlist is full.";
-        if (request is { CopiesTarget: true, Target: null })
-            request = request with { Target = director.WhoIsCopied() };
         if (request.InScene && request.Posed != director.InGPose)
             return request.Posed ? "Enter GPose first." : "Leave GPose first.";
         string id;

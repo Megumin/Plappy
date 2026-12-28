@@ -13,7 +13,7 @@ using ObjectKind = FFXIVClientStructs.FFXIV.Client.Game.Object.ObjectKind;
 namespace Plappy.Game;
 
 /// <summary>
-/// Partners made up in GPose or outside it: copies of a character that only this client has, for the <see cref="Cast"/> to dress and delete. Lifted
+/// Partners made up in GPose or outside it: copies of you that only this client has, for the <see cref="Cast"/> to dress and delete. Lifted
 /// from Instant Pose's spawner (after Brio's <c>ActorSpawnService</c>, GPL-3.0), with Brio's guard over the game's height update, which would
 /// otherwise crash on such a copy in water. Framework thread only, but for the guard.
 /// </summary>

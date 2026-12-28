@@ -13,6 +13,10 @@ internal static class Changelog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        new("1.1.1",
+        [
+            Highlight("Plappy no longer makes copies of other people, in GPose or outside it. \"Copy of your target\" is gone: a new partner is a copy of you, a preset or a character from an MCDF file."),
+        ]),
         new("1.1.0",
         [
             Highlight("In GPose, pick who plays each role: you, anyone in the scene, or a partner Plappy adds. You don't have to take a role yourself."),

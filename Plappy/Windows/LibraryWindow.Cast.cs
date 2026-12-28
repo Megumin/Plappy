@@ -18,12 +18,10 @@ internal sealed partial class LibraryWindow
     private bool onScreen;
     // Whether the picks are from GPose.
     private bool pickedPosed;
-    // The new partner the settings named when the picks were last looked at.
-    private CastPick? standing;
     // The recent files that are gone, looked up as the list opens.
     private List<string> goneFiles = [];
 
-    private CastPick DefaultPartner => new CastPick.New(director.Partner);
+    private static CastPick DefaultPartner => new CastPick.New(new CastSource(CastKind.You));
 
     /// <summary>Whether every role is given to someone who is here, by a pick.</summary>
     private bool Casting => inGPose() || onScreen;
@@ -47,13 +45,6 @@ internal sealed partial class LibraryWindow
             picks = [];
             return;
         }
-        // "Copied from" in the settings changed: the new partners that went by it follow.
-        var partner = DefaultPartner;
-        if (standing != null && standing != partner)
-            for (var i = 0; i < picks.Length; i++)
-                if (picks[i] == standing)
-                    picks[i] = partner;
-        standing = partner;
         if (picks.Length != animation.Roles.Count)
         {
             var (before, had) = (picks, picks.Any(pick => pick is CastPick.You));
@@ -86,15 +77,12 @@ internal sealed partial class LibraryWindow
         CastPick.Actor actor => director.NameOf(actor),
         CastPick.New { Source: var source } => source.Kind switch
         {
-            CastKind.Target => TargetCopy(director.TargetName),
             CastKind.Preset => presets.Find(source.Preset)?.Name ?? "A preset that is gone",
             CastKind.Mcdf => Path.GetFileName(source.File),
             _ => "Copy of you",
         },
         _ => "You",
     };
-
-    private static string TargetCopy(string? target) => target == null ? "Copy of your target" : $"Copy of your target ({target})";
 
     /// <summary>How far a partner is, or why they failed; null once they are there.</summary>
     private static string? State(CastActor actor) => actor.Stage switch
@@ -145,8 +133,6 @@ internal sealed partial class LibraryWindow
     private void DrawSources(Func<CastSource, bool> on, Action<CastSource> take, Action<CastSource> later)
     {
         Add("Copy of you", new CastSource(CastKind.You));
-        var target = director.TargetName;
-        Add(TargetCopy(target), new CastSource(CastKind.Target), target == null ? $"Target someone else{(inGPose() ? " in GPose" : string.Empty)} first." : null, target != null);
         foreach (var preset in presets.Own)
             Add(preset.Name, new CastSource(CastKind.Preset, preset.Id));
         foreach (var preset in presets.Others)
@@ -251,7 +237,7 @@ internal sealed partial class LibraryWindow
         // The dialog for a file may close in GPose.
         if (inGPose())
             return;
-        note = cast.Add(source, director.YourIndex(), director.Target()).Problem ?? string.Empty;
+        note = cast.Add(source, director.YourIndex()).Problem ?? string.Empty;
         if (note.Length == 0)
             onScreen = true;
     }

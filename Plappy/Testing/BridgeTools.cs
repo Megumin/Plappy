@@ -90,8 +90,8 @@ internal sealed unsafe class BridgeTools : IDisposable
               "person": { "type": "integer", "description": "move: whom, counted from 0 in the order the animation's people are placed (state's playing.people)." },
               "x": { "type": "number" }, "y": { "type": "number" }, "z": { "type": "number" }, "turn": { "type": "number" },
               "id": { "type": ["string", "integer"], "description": "play: the animation's id from plappy_animations. remove, own, bring: the partner's id from state." },
-              "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, copy_target, preset:<guid> or mcdf:<full path>." },
-              "source": { "type": "string", "description": "add: copy_you, copy_target, preset:<guid> or mcdf:<full path>." } } } },
+              "picks": { "type": "array", "items": { "type": "string" }, "description": "play: who takes each role, in the roles' order: you, actor:<object index>, copy_you, preset:<guid> or mcdf:<full path>." },
+              "source": { "type": "string", "description": "add: copy_you, preset:<guid> or mcdf:<full path>." } } } },
           { "name": "plappy_solo",
             "description": "Plays one role on you alone outside GPose, as Play only on me does, with real emotes if the user has them on. state (default) returns what plappy_state does; its playing.repeats says whether what plays begins again. play returns problem (null when it began) and state. stop ends what plays and returns state.",
             "writes": { "action": ["play", "stop"] },
@@ -101,7 +101,7 @@ internal sealed unsafe class BridgeTools : IDisposable
               "role": { "type": "integer", "description": "play: your role, counted from 0. Default 0." },
               "repeat": { "type": "boolean", "description": "play: whether an emote that plays once repeats, for this play only; the user's setting stays as it is. Left out, it goes by the setting." } } } },
           { "name": "plappy_playlist",
-            "description": "The playlist: what plays after the running animation, each entry with a timer. When the first entry's timer is out, it starts as the running animation loops. Every action returns problem (null when it was done), items in order (id, title, wait in seconds, added in Unix seconds, owner, mine, here: belongs in GPose or outside as you are now, away: passed over while its owner is in GPose or after someone said no, waiting: what the head waits for besides its timer, which is over by itself; it is tried again at every loop, or every 3 s with nothing playing), head (the id of the one that is next: the first that is here and not away), starting (with nothing playing, the title of the one that starts as soon as it can, else null), switchIn (seconds until the head's timer is out, 0 while it waits for the loop, null without a head or with nothing playing), atLoop, loops, clip (the looping clip's time and length in seconds, null while there is none or the playlist is empty), playing (the running animation's id), status and notice (the last the playlist gave, with its time in Unix ms). add puts an animation at the end: in GPose on the picks, outside it on the picks too when there are any (you and partners only this client has), else on you alone in role. set_wait changes an entry's timer. remove takes one out, clear all of yours. A copy_target pick stays a copy of whoever is the target at the add. skip has the head's timer out now, and tries one again that was refused. start plays the head while nothing plays.",
+            "description": "The playlist: what plays after the running animation, each entry with a timer. When the first entry's timer is out, it starts as the running animation loops. Every action returns problem (null when it was done), items in order (id, title, wait in seconds, added in Unix seconds, owner, mine, here: belongs in GPose or outside as you are now, away: passed over while its owner is in GPose or after someone said no, waiting: what the head waits for besides its timer, which is over by itself; it is tried again at every loop, or every 3 s with nothing playing), head (the id of the one that is next: the first that is here and not away), starting (with nothing playing, the title of the one that starts as soon as it can, else null), switchIn (seconds until the head's timer is out, 0 while it waits for the loop, null without a head or with nothing playing), atLoop, loops, clip (the looping clip's time and length in seconds, null while there is none or the playlist is empty), playing (the running animation's id), status and notice (the last the playlist gave, with its time in Unix ms). add puts an animation at the end: in GPose on the picks, outside it on the picks too when there are any (you and partners only this client has), else on you alone in role. set_wait changes an entry's timer. remove takes one out, clear all of yours. skip has the head's timer out now, and tries one again that was refused. start plays the head while nothing plays.",
             "writes": { "action": ["add", "remove", "set_wait", "skip", "start", "clear"] },
             "inputSchema": { "type": "object", "properties": {
               "action": { "type": "string", "enum": ["state", "add", "remove", "set_wait", "skip", "start", "clear"], "description": "Default state." },
@@ -195,7 +195,6 @@ internal sealed unsafe class BridgeTools : IDisposable
         version = pi.Manifest.AssemblyVersion.ToString(),
         inGPose = client.IsGPosing,
         you = director.YourIndex(),
-        target = director.Target(),
         playing = new { director.Active, director.Started, director.Title, director.Status, director.StatusIsProblem, director.PlayingId, people = director.People.Select(person => new { person.Name, person.Index, timeline = player.TimelineRate(person.Index), body = Body(person),
                 props = player.PropClips(person.Index).Select(prop => new { slot = prop.Slot, length = prop.Clip.Length, time = prop.Clip.Time, speed = prop.Clip.Speed }) }),
             speedOn = player.Timed ? "timeline" : "clips", speed = director.Speed, slowest = director.SlowestNow, speedProblem = director.SpeedProblem, speedNote = director.SpeedNote, pacedElsewhere = director.PacedElsewhere, elapsed = director.Elapsed,
@@ -289,7 +288,7 @@ internal sealed unsafe class BridgeTools : IDisposable
                 director.Stop();
                 break;
             case "add":
-                var (added, problem) = cast.Add(Source(Needed(arguments, "source")), director.YourIndex(), director.Target());
+                var (added, problem) = cast.Add(Source(Needed(arguments, "source")), director.YourIndex());
                 return new { problem, partner = added == null ? null : Partner(added) };
             case "remove":
                 cast.Remove(Added(arguments));
@@ -424,10 +423,9 @@ internal sealed unsafe class BridgeTools : IDisposable
     private static CastSource Source(string text) => text switch
     {
         "copy_you" => new CastSource(CastKind.You),
-        "copy_target" => new CastSource(CastKind.Target),
         _ when text.StartsWith("preset:", StringComparison.Ordinal) => new CastSource(CastKind.Preset, Id(text["preset:".Length..])),
         _ when text.StartsWith("mcdf:", StringComparison.Ordinal) && Path.IsPathFullyQualified(text["mcdf:".Length..]) => new CastSource(CastKind.Mcdf, File: text["mcdf:".Length..]),
-        _ => throw new ArgumentException($"'{text}' is no source: copy_you, copy_target, preset:<guid> or mcdf:<full path>."),
+        _ => throw new ArgumentException($"'{text}' is no source: copy_you, preset:<guid> or mcdf:<full path>."),
     };
 
     private CastActor Added(JsonObject arguments)

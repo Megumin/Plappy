@@ -16,7 +16,7 @@ internal sealed unsafe class Starter(Configuration config, LibraryStore library,
 
     /// <summary>What its clips look like, on the bodies of those who will play it as far as they are known; null while the clips are being read.</summary>
     public List<DpsLink>? Guess(PairAnimation animation, PlayRequest request) => wires.Get(animation) is { } wire
-        ? [.. DpsGuess.OnBodies(wire.Dps, role => (request.Picks?.ElementAtOrDefault(role) is { } pick ? director.BodyFor(pick, request.Target)
+        ? [.. DpsGuess.OnBodies(wire.Dps, role => (request.Picks?.ElementAtOrDefault(role) is { } pick ? director.BodyFor(pick)
             : director.BodyFor(role == request.MyRole, Find(request.Partners.ElementAtOrDefault(role)))) is not { Female: false })] : null;
 
     /// <summary>Whether it is for where you are: in GPose, or outside.</summary>
@@ -63,7 +63,7 @@ internal sealed unsafe class Starter(Configuration config, LibraryStore library,
         if (wires.Placed(animation) is not { } placed || Plan(animation, request) is not { } plan)
             return new Refusal("Its clips are still being read.", Cause.Passing);
         if (request.Picks is { } picks)
-            return director.StartCast(placed, picks, plan, request.Target);
+            return director.StartCast(placed, picks, plan);
         foreach (var uid in Others(request))
             if (Find(uid) is not { } peer)
                 return new Refusal("Your partner isn't connected in Slappy & Grabby.", Cause.Passing);

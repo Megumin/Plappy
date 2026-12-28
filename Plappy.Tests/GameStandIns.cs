@@ -115,14 +115,11 @@ internal sealed class Director
     public (string Session, int Changes) QueueStamp { get; set; }
     public IReadOnlyList<QueueOf> OthersQueues { get; set; } = [];
     public IReadOnlyList<Participant> People { get; set; } = [];
-    public (int Index, nint Address) Target { get; set; } = (-1, 0);
     public IReadOnlyList<QueueEntry> Told { get; private set; } = [];
 
     public IReadOnlyList<string> Uids { get; set; } = [];
 
     public void TellQueue(IReadOnlyList<(QueueEntry Entry, string?[] Partners)> own) => Told = [.. own.Select(one => one.Entry)];
-
-    public (int Index, nint Address) WhoIsCopied() => Target;
 
     /// <summary>Someone who has left.</summary>
     public CastPick.Actor? LeftActor { get; set; }

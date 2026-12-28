@@ -165,13 +165,7 @@ internal sealed class SettingsWindow : ToolWindow
 
     private void DrawPartner()
     {
-        var source = (int)config.Partner;
-        if (Ui.LabeledCombo("Copied from", "##partner", ref source, ["You", "Your target"], "Whose body and mods the added partner has. Only adult player characters."))
-        {
-            config.Partner = (PartnerSource)source;
-            save();
-        }
-        Ui.Label("Design", "A Glamourer design the added partner wears over that.");
+        Ui.Label("Design", "A Glamourer design a copy of you wears.");
         ImGui.SetNextItemWidth(-1);
         var design = designs.Find(each => each.Id == config.Design).Name;
         if (ImGui.BeginCombo("##design", config.Design == Guid.Empty ? "None" : design ?? "A design that is gone"))

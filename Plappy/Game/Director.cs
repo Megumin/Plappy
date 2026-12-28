@@ -14,7 +14,7 @@ namespace Plappy.Game;
 /// first who moves. Framework thread only.
 /// </summary>
 internal sealed unsafe partial class Director(Configuration config, LibraryStore library, EmoteBook book, PenumbraLink penumbra, ModLibrary mods, SlappyLink slappy, HeelsLink heels, Cast cast,
-    ActorPlayer player, GroundSit ground, MoveKeys keys, IObjectTable objects, IClientState client, ICondition conditions, ITargetManager targets, IPluginLog log)
+    ActorPlayer player, GroundSit ground, MoveKeys keys, IObjectTable objects, IClientState client, ICondition conditions, IPluginLog log)
 {
     private enum Kind
     {
@@ -268,14 +268,14 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public bool Repeats => stage != null && repeats;
 
     /// <summary>
-    /// For the picture job: plays it on your GPose copy and the partners the settings name; why not, or null. Partners this animation has no
+    /// For the picture job: plays it on your GPose copy and copies of you; why not, or null. Partners this animation has no
     /// role for leave first, or they would be in the picture too: those added for earlier pictures, and any that stood there before, whom the
     /// next animation that names them adds again.
     /// </summary>
     public string? PlayForPicture(PairAnimation animation, int role, DpsPlan? plan)
     {
-        List<CastPick> picks = [.. animation.Roles.Select((_, i) => i == role ? new CastPick.You() : (CastPick)new CastPick.New(Partner))];
-        var seats = Seats(picks, YourIndex(), Target());
+        List<CastPick> picks = [.. animation.Roles.Select((_, i) => i == role ? new CastPick.You() : (CastPick)new CastPick.New(new CastSource(CastKind.You)))];
+        var seats = Seats(picks, YourIndex());
         foreach (var idle in cast.Actors.Where(actor => !seats.Any(seat => seat.Standing == actor.Id)).ToList())
         {
             cast.Remove(idle);
@@ -301,11 +301,10 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// Plays it on whoever is picked for each role, with these DPS or without; why not, or null. In GPose that is anyone there, outside it you and
     /// partners of Plappy's, without DPS. Partners that aren't there yet are added first, and stay after it.
     /// </summary>
-    public string? PlayCast(PairAnimation animation, IReadOnlyList<CastPick> picks, DpsPlan? plan) => StartCast(animation, picks, plan, null)?.Why;
+    public string? PlayCast(PairAnimation animation, IReadOnlyList<CastPick> picks, DpsPlan? plan) => StartCast(animation, picks, plan)?.Why;
 
     /// <summary><see cref="PlayCast"/>, with what would help when it is refused.</summary>
-    /// <param name="frozen">Whom a copy of your target is of, when that isn't whoever is the target now.</param>
-    public Refusal? StartCast(PairAnimation animation, IReadOnlyList<CastPick> picks, DpsPlan? plan, (int Index, nint Address)? frozen)
+    public Refusal? StartCast(PairAnimation animation, IReadOnlyList<CastPick> picks, DpsPlan? plan)
     {
         // What can be known is looked at before anything is stopped: refused, this leaves what plays alone. Whether partners can be added is the
         // cast's to say: you and others in the scene need none.
@@ -321,21 +320,19 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (animation.Roles.Find(role => mods.Mod(role.Mod) == null) is { } lost)
             return Lacks($"The mod for {lost.Name} isn't installed any more.");
         // Whoever takes their place in the scene is someone else.
-        if (!picks.OfType<CastPick.Actor>().All(Holds) || frozen is { Index: >= 0 } whom && objects.GetObjectAddress(whom.Index) != whom.Address)
+        if (!picks.OfType<CastPick.Actor>().All(Holds))
             return new Refusal("Someone you picked has left the scene.", Cause.Flaw);
         if (world && picks.OfType<CastPick.Actor>().Any(pick => cast.Of(pick.Index) == null))
             return new Refusal("Outside GPose, only you and partners Plappy added can take part.", Cause.Flaw);
-        var (you, target) = (YourIndex(), frozen?.Index ?? Target());
+        var you = YourIndex();
         if (picks.Any(pick => pick is CastPick.You) && ActorPlayer.Body(player.At(you)) == null)
             return NoBody(you);
-        // A copy of an earlier target, or of a preset as it was before, makes room for the one asked for now, unless it is picked itself. Nor does
-        // the target while a copy of the target is asked for: that is copied from it.
-        var copied = picks.OfType<CastPick.New>().Any(pick => pick.Source.Kind == CastKind.Target);
-        var leaving = cast.Actors.Where(actor => (actor.Index != target || !copied) && !cast.Fits(actor, you, target) &&
+        // A partner from a preset, a file or a design as it was before makes room for the one asked for now, unless it is picked itself.
+        var leaving = cast.Actors.Where(actor => !cast.Fits(actor, you) &&
             picks.OfType<CastPick.New>().Any(pick => pick.Source == actor.Source) && !picks.OfType<CastPick.Actor>().Any(pick => pick.Index == actor.Index)).ToList();
         // Those still on the way for what is stopped now go with it.
         leaving.AddRange((casting?.Added ?? []).Where(OnTheWay).Except(leaving));
-        if (cast.Refuses([.. Seats(picks, you, target, leaving).Select(seat => seat.Spawn).OfType<CastSource>()], leaving, you, target) is { } refusal)
+        if (cast.Refuses([.. Seats(picks, you, leaving).Select(seat => seat.Spawn).OfType<CastSource>()], leaving, you) is { } refusal)
             return refusal;
         Finish(string.Empty, owe: true, follows: true);
         foreach (var partner in leaving)
@@ -344,7 +341,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             redraws.Settled(partner.Index);
             cast.Remove(partner);
         }
-        var seats = Seats(picks, you, target);
+        var seats = Seats(picks, you);
         var added = new List<CastActor>();
         var partners = new CastActor?[picks.Count];
         for (var i = 0; i < seats.Count; i++)
@@ -354,7 +351,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 partners[i] = picks[i] is CastPick.Actor picked ? cast.Of(picked.Index) : cast.Actors.FirstOrDefault(actor => actor.Id == seats[i].Standing);
                 continue;
             }
-            (partners[i], var why) = cast.Add(source, you, target);
+            (partners[i], var why) = cast.Add(source, you);
             if (partners[i] is not { } partner)
             {
                 added.ForEach(cast.Remove);
@@ -376,8 +373,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
 
     /// <summary>Which roles the partners who are there already take. Someone picked from the scene isn't free for another role.</summary>
     /// <param name="leaving">Partners who don't count any more.</param>
-    private IReadOnlyList<CastSeat> Seats(IReadOnlyList<CastPick> picks, int you, int target, IReadOnlyCollection<CastActor>? leaving = null) =>
-        CastPlan.Assign(picks, [.. cast.Actors.Where(actor => actor.Stage != CastStage.Failed && cast.Fits(actor, you, target) && leaving?.Contains(actor) != true &&
+    private IReadOnlyList<CastSeat> Seats(IReadOnlyList<CastPick> picks, int you, IReadOnlyCollection<CastActor>? leaving = null) =>
+        CastPlan.Assign(picks, [.. cast.Actors.Where(actor => actor.Stage != CastStage.Failed && cast.Fits(actor, you) && leaving?.Contains(actor) != true &&
             !picks.OfType<CastPick.Actor>().Any(pick => pick.Index == actor.Index)).Select(actor => (actor.Id, actor.Source))]);
 
     /// <summary>Whether someone picked from the scene is still there.</summary>
@@ -410,9 +407,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     }
 
     public string NameOf(CastPick.Actor pick) => cast.Of(pick.Index)?.Label ?? InScene().Find(actor => actor.Pick == pick).Name ?? NameAt(pick.Index);
-
-    /// <summary>Who a copy of your target would be of; null without a target, or when it is you.</summary>
-    public string? TargetName => cast.From(new CastSource(CastKind.Target), YourIndex(), Target()) is > 0 and var index && index != YourIndex() ? NameAt(index) : null;
 
     private string NameAt(int index) => objects[index]?.Name.TextValue is { Length: > 0 } name ? name : "Someone";
 
@@ -670,12 +664,10 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public Race? BodyFor(bool you, Peer? partner) => ActorPlayer.Body(player.At(you ? YourIndex() : partner?.Index ?? -1));
 
     /// <summary>The same with a cast, by who is picked for it. What a preset or an MCDF looks like is only known once such a partner is there.</summary>
-    /// <param name="frozen">As for <see cref="StartCast"/>.</param>
-    public Race? BodyFor(CastPick pick, (int Index, nint Address)? frozen = null) => ActorPlayer.Body(player.At(pick switch
+    public Race? BodyFor(CastPick pick) => ActorPlayer.Body(player.At(pick switch
     {
         CastPick.Actor actor => Holds(actor) ? actor.Index : -1,
-        CastPick.New { Source: { Kind: CastKind.You or CastKind.Target } copy } => cast.From(copy, YourIndex(), frozen?.Index ?? Target()),
-        CastPick.New { Source: var source } => cast.Actors.FirstOrDefault(actor => actor.Source == source)?.Index ?? -1,
+        CastPick.New { Source: { Kind: not CastKind.You } source } => cast.Actors.FirstOrDefault(actor => actor.Source == source)?.Index ?? -1,
         _ => YourIndex(),
     }));
 
@@ -725,12 +717,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         // In whole milliseconds, as the others are told.
         return (int)Math.Round(longest * 1000) is >= PairPacket.MinRound and <= PairPacket.MaxRound and var whole ? whole / 1000.0 : 0;
     }
-
-    /// <summary>The partner the settings name.</summary>
-    public CastSource Partner => new(config.Partner == PartnerSource.Target ? CastKind.Target : CastKind.You);
-
-    /// <summary>The index of the GPose target, else of your target; -1 without one.</summary>
-    public int Target() => (targets.GPoseTarget ?? targets.Target)?.ObjectIndex ?? -1;
 
     public void Tick()
     {
