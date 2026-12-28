@@ -15,6 +15,7 @@ internal static class Changelog
     [
         new("1.1.1",
         [
+            Highlight("In GPose, of the people around you only your party and friends can be picked for a role. Everyone else no longer shows up in the list."),
             Highlight("Plappy no longer makes copies of other people, in GPose or outside it. \"Copy of your target\" is gone: a new partner is a copy of you, a preset or a character from an MCDF file."),
         ]),
         new("1.1.0",

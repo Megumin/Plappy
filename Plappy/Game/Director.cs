@@ -9,7 +9,7 @@ using Plappy.Sync;
 namespace Plappy.Game;
 
 /// <summary>
-/// Runs one animation at a time: on you alone, in GPose on anyone there and partners Plappy adds, outside it on you and such partners, or shared
+/// Runs one animation at a time: on you alone, in GPose on your party, friends and partners Plappy adds, outside it on you and such partners, or shared
 /// with people Slappy is connected to. Shared, it invites them, waits until everyone has their files, starts everybody at once and stops with the
 /// first who moves. Framework thread only.
 /// </summary>
@@ -298,8 +298,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     }
 
     /// <summary>
-    /// Plays it on whoever is picked for each role, with these DPS or without; why not, or null. In GPose that is anyone there, outside it you and
-    /// partners of Plappy's, without DPS. Partners that aren't there yet are added first, and stay after it.
+    /// Plays it on whoever is picked for each role, with these DPS or without; why not, or null. In GPose that is whoever <see cref="MayPlay"/>,
+    /// outside it you and partners of Plappy's, without DPS. Partners that aren't there yet are added first, and stay after it.
     /// </summary>
     public string? PlayCast(PairAnimation animation, IReadOnlyList<CastPick> picks, DpsPlan? plan) => StartCast(animation, picks, plan)?.Why;
 
@@ -324,6 +324,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return new Refusal("Someone you picked has left the scene.", Cause.Flaw);
         if (world && picks.OfType<CastPick.Actor>().Any(pick => cast.Of(pick.Index) == null))
             return new Refusal("Outside GPose, only you and partners Plappy added can take part.", Cause.Flaw);
+        if (picks.OfType<CastPick.Actor>().Any(pick => !MayPlay(pick.Index)))
+            return new Refusal("Of the people around you, only your party and friends can take part.", Cause.Flaw);
         var you = YourIndex();
         if (picks.Any(pick => pick is CastPick.You) && ActorPlayer.Body(player.At(you)) == null)
             return NoBody(you);
@@ -381,8 +383,30 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     public bool Holds(CastPick.Actor pick) => pick.Address != 0 && (nint)player.At(pick.Index) == pick.Address;
 
     /// <summary>
-    /// The adults in GPose who can take part, but for you and Plappy's own partners, by name; those of one name are numbered. Nobody outside
-    /// GPose, where the others are people of their own.
+    /// Whether someone in the scene may be animated: not another player who is neither in your party nor a friend, nor a copy of one that another
+    /// plugin made. Whose copy an actor is, Penumbra knows. Who can't be told for sure may not.
+    /// </summary>
+    public bool MayPlay(int index)
+    {
+        if (cast.Of(index) != null || index == YourIndex())
+            return true;
+        var actor = player.At(index);
+        var root = Root(index);
+        if (actor == null || player.At(root) is var original && original == null)
+            return false;
+        if (root == 0)
+            return true;
+        var name = actor->GameObject.NameString;
+        // Copied from nobody, as a character another plugin made up, or Penumbra has lost whom: then it goes by the name.
+        if (root is >= 200 and < 240)
+            return !Enumerable.Range(1, 199).Any(at => Acquaintances.Stranger(player.At(at)) && player.At(at)->GameObject.NameString == name);
+        // Another name: whoever it was copied from left, and someone else has their place in the game.
+        return original->GameObject.NameString == name && !Acquaintances.Stranger(original);
+    }
+
+    /// <summary>
+    /// The adults in GPose who can take part (<see cref="MayPlay"/>), but for you and Plappy's own partners, by name; those of one name are
+    /// numbered. Nobody outside GPose, where the others are people of their own.
     /// </summary>
     public List<(CastPick.Actor Pick, string Name)> InScene() => inScene ??= client.IsGPosing ? Scene() : [];
 
@@ -400,7 +424,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             // Counted also while they aren't drawn, so nobody's number changes for that.
             if ((named[name] = named.GetValueOrDefault(name) + 1) is > 1 and var number)
                 name = $"{name} ({number})";
-            if (ActorPlayer.Body(character) != null)
+            if (ActorPlayer.Body(character) != null && MayPlay(index))
                 found.Add((new CastPick.Actor(index, (nint)character), name));
         }
         return found;

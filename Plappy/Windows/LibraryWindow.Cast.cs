@@ -57,7 +57,7 @@ internal sealed partial class LibraryWindow
         if (Array.FindIndex(picks, pick => pick is CastPick.You) is >= 0 and var mine)
             myRole = mine;
         for (var i = 0; i < picks.Length; i++)
-            if (picks[i] is CastPick.Actor actor && !director.Holds(actor))
+            if (picks[i] is CastPick.Actor actor && (!director.Holds(actor) || !director.MayPlay(actor.Index)))
                 picks[i] = DefaultPartner;
     }
 

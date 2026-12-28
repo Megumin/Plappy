@@ -243,7 +243,7 @@ internal sealed unsafe class BridgeTools : IDisposable
             address = $"0x{(nint)character:X}",
             partner = cast.Of(index)?.Id,
             drawn = ActorPlayer.Skeleton(character) != null,
-            canTakePart = body != null,
+            canTakePart = body != null && director.MayPlay(index),
             race = body == null ? null : $"{body.Code} {body.Words[0]} {(body.Female ? "female" : "male")}",
             parent = penumbra.ParentOf(index, int.MinValue),
             collection = penumbra.CollectionOf(index),
