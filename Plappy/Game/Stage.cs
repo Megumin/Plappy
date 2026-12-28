@@ -112,6 +112,9 @@ internal sealed class Participant
     /// <summary>The files last put on them, null while none are.</summary>
     public Dictionary<string, string>? PutOn { get; set; }
 
+    /// <summary>The game paths of those that Penumbra doesn't load all the same, as for a file that isn't on disk; null before any were put on.</summary>
+    public HashSet<string>? Refused { get; set; }
+
     /// <summary>Whether their body was gone in the last frame, as during a redraw.</summary>
     public bool Undrawn { get; set; }
 
@@ -511,7 +514,8 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
             if (person is not { State: Readiness.Ready, Files: { } files } || person.Index < 0 || Wanted(person, files) is not { } wanted)
                 continue;
             person.Wants = wanted;
-            bool Missing(KeyValuePair<string, string> pair) => !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value);
+            // Not what was refused: that is never there, so they would be drawn again at every look.
+            bool Missing(KeyValuePair<string, string> pair) => person.Refused?.Contains(pair.Key) != true && !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value);
             // A sync plugin that got new data for someone may have made their collection anew, and a mod that had the files on by itself may have
             // been switched off or to another option: put the files back. What plays stays what was started. A sound is no reason to draw
             // them again, so muting now doesn't count here.
@@ -536,7 +540,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
             // Someone whose files were there by themselves until now is drawn again at the end, like anyone Plappy put files on.
             if (lost && !person.Changed)
                 (person.Changed, person.Address) = (true, objects.GetObjectAddress(person.Index));
-            log.Debug($"Putting the files back on {person.Name}.");
+            log.Information($"Putting the files back on {person.Name}{(lost ? $", who lost {wanted.First(pair => !IsSound(pair.Key) && Missing(pair)).Key}" : string.Empty)}.");
             if (person.Collection is { } before && before != collection)
                 penumbra.Take(before, Tag(person));
             person.Collection = collection;
@@ -556,6 +560,9 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
         if (!penumbra.Put(collection, Tag(person), files))
             return false;
         person.PutOn = files;
+        person.Refused = [.. files.Where(pair => !PenumbraLink.SameFile(penumbra.Resolve(pair.Key, person.Index), pair.Value)).Select(pair => pair.Key)];
+        if (person.Refused.Count > 0)
+            log.Information($"Penumbra doesn't load {person.Refused.Count} of the animation's files on {person.Name}, such as {files[person.Refused.First()]}.");
         return true;
     }
 
