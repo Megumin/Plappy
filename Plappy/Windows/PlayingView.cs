@@ -39,7 +39,7 @@ internal sealed class PlayingView
     /// <summary>Which sections are open: moving, Slappy's, and the playlist.</summary>
     public bool[] Open { get; } = new bool[Sections.Length];
 
-    /// <summary>Whether Slappy's section is open, and its state has to be asked for.</summary>
+    /// <summary>Whether Slappy's section is open, and its state has to be filled in.</summary>
     public bool ShowsSlappy => Open[Slappy];
 
     /// <summary>In all of the window. The cursor is below the last line afterwards, however high the window is.</summary>
@@ -64,7 +64,7 @@ internal sealed class PlayingView
         DrawSpeed(state, ref did);
         End();
         Begin(2, curtain);
-        // Slappy's opens and closes a frame after the click: what it shows is only asked for while it is open.
+        // Slappy's opens and closes a frame after the click: what it shows is only filled in while it is open.
         var asked = ShowsSlappy;
         DrawChips(state.Queue.Items.Count);
         for (var i = 0; i < Sections.Length; i++)
@@ -210,29 +210,30 @@ internal sealed class PlayingView
         var start = ImGui.GetCursorScreenPos();
         var available = ImGui.GetContentRegionAvail().X;
         var widest = ImGui.CalcTextSize("200 %").X;
-        // A line for it would come and go as Slappy's speed is dragged below, and take the slider away from the mouse.
-        var paced = state is { PacedElsewhere: true, SpeedProblem: null };
+        // A line for it would come and go as a DPS begins and ends, and take the slider away from the mouse.
+        var paced = state is { BySlappy: false, PacedElsewhere: true, SpeedProblem: null };
+        var note = state.BySlappy ? SpeedSlider.BySlappy : paced ? Paced : null;
         ImGui.SetNextItemWidth(available - widest - 14 * scale);
-        did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem, paced ? Paced : null) ?? did.Speed;
+        did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem, note) ?? did.Speed;
         // From the right, so it stays there with fewer digits.
         var percent = FancySlider.Percent(speed.Shown(state.Speed));
         var (top, bottom) = (ImGui.GetItemRectMin().Y, ImGui.GetItemRectMax().Y);
         draw.AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round((top + bottom - ImGui.GetTextLineHeight()) / 2)),
             ImGui.GetColorU32(state.SpeedProblem != null ? palette.Disabled : paced ? palette.Muted : palette.Text), percent);
-        if (paced)
+        if (note != null)
         {
             Hearts.Draw(draw, new Vector2(start.X + available - widest - 9 * scale, (top + bottom) / 2), 11 * scale, SlappySection.Pink);
             ImGui.SetCursorScreenPos(new Vector2(start.X + available - widest - 14 * scale, top));
             ImGui.Dummy(new Vector2(widest + 14 * scale, bottom - top));
-            Ui.Tooltip(Paced);
+            Ui.Tooltip(note);
         }
         // That it hasn't started yet is only in the slider's tooltip: a line for a moment at every start would have the panel jump.
         if (state.Elapsed == null)
             return;
         if (state.SpeedProblem is { } problem)
             Ui.HintWrapped(problem);
-        else if (state.SpeedNote is { } note)
-            Ui.HintWrapped(note);
+        else if (state.SpeedNote is { } limits)
+            Ui.HintWrapped(limits);
     }
 
     private void DrawChips(int queued)

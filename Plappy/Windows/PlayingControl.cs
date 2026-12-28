@@ -31,7 +31,7 @@ internal sealed class PlayingControl
     private long nextCast;
     // When it is looked at again whether the speed can be set and who sets the pace, which goes through everyone each time.
     private long nextPace;
-    private bool paced;
+    private (bool Started, bool BySlappy) paced;
     // When a DPS didn't start or end.
     private long refused;
     // Who is moved, and to where: they are drawn there only a frame later. With the animation and how far it was, for another one can take its place.
@@ -119,8 +119,11 @@ internal sealed class PlayingControl
             return;
         }
         did.Switch(views!);
-        if (did.Speed is { } speed)
-            director.SetSpeed(speed);
+        // Slappy's goes on top of the animation's.
+        if (did.Speed is { } speed && State.BySlappy)
+            slappy.SetSpeed(speed / director.Speed);
+        else if (did.Speed is { } own)
+            director.SetSpeed(own);
         if (did.Who is { } who)
             position.Who = who;
         if (did.Handles)
@@ -132,22 +135,19 @@ internal sealed class PlayingControl
             save();
         if (did.Dps is var (giver, receiver, spot))
             (State.Slappy.Refused, refused) = (slappy.Toggle(giver, receiver, spot), Environment.TickCount64);
-        if (did.DpsSpeed is { } pace)
-            slappy.SetSpeed(pace);
         if (did.Heart is var (button, gives, receives))
             slappy.Press(button, gives, receives);
         if (did.Held && !spent)
             Move(did);
     }
 
-    /// <summary>Slappy's section, only while it is there to be seen: Slappy has to work this out each time it is asked.</summary>
+    /// <summary>Slappy's section, only while it is there to be seen.</summary>
     private void FillSlappy()
     {
-        slappy.Look();
         var state = State.Slappy;
         (state.Available, state.DpsOn, state.Problem, state.Posed) = (slappy.Available, slappy.DpsOn, slappy.Problem, slappy.Posed);
         // The lists are made anew with every answer and not changed after.
-        (state.People, state.Running, state.Speed, state.Hearts) = (slappy.People, slappy.Running, slappy.Speed, slappy.Hearts);
+        (state.People, state.Running, state.Hearts) = (slappy.People, slappy.Running, slappy.Hearts);
         if (state.Refused != null && Environment.TickCount64 - refused >= RefusedFor)
             state.Refused = null;
     }
@@ -179,12 +179,19 @@ internal sealed class PlayingControl
         State.MoveProblem = director.MoveProblem;
         State.Places = position.Places;
         State.Handles = position.IsOpen;
-        State.Speed = director.Speed;
-        if (Environment.TickCount64 >= nextPace || paced != director.Started)
+        // For the speed, also with Slappy's section closed. Not with every window closed: Slappy has to work it out each time it is asked.
+        if (Seen)
+            slappy.Look();
+        State.BySlappy = slappy.Paces;
+        State.Speed = director.Speed * (State.BySlappy ? slappy.Speed : 1);
+        if (Environment.TickCount64 >= nextPace || paced != (director.Started, State.BySlappy))
         {
-            (nextPace, paced) = (Environment.TickCount64 + 200, director.Started);
+            (nextPace, paced) = (Environment.TickCount64 + 200, (director.Started, State.BySlappy));
             (State.SpeedProblem, State.PacedElsewhere) = (director.Active ? director.SpeedProblem : "The animation hasn't started yet.", director.PacedElsewhere);
-            (State.MinSpeed, State.SpeedNote) = (director.SlowestNow, director.SpeedNote);
+            (State.MinSpeed, State.MaxSpeed, State.SpeedNote) = (director.SlowestNow, Director.MaxSpeed, director.SpeedNote);
+            // What the animation's own speed can't be set for doesn't matter to Slappy's. On top of a very slow one it doesn't get as far.
+            if (State.BySlappy)
+                (State.MinSpeed, State.MaxSpeed, State.SpeedProblem, State.SpeedNote) = (0, Math.Min(Director.MaxSpeed, SlappyPanel.Fastest * director.Speed), null, null);
         }
         if ((held is { } now ? now.Yaw : Drawn(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
         {

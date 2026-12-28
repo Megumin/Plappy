@@ -8,8 +8,8 @@ using Plappy.Windows.Fancy;
 namespace Plappy.Windows;
 
 /// <summary>
-/// Slappy &amp; Grabby's DPS controls in the panel: who gives to whom, the spots, the speed and the heart's buttons. What runs comes with the
-/// state, and a click only asks; just who is picked and which way round is kept here.
+/// Slappy &amp; Grabby's DPS controls in the panel: who gives to whom, the spots and the heart's buttons; its speed is on the panel's own slider.
+/// What runs comes with the state, and a click only asks; just who is picked and which way round is kept here.
 /// </summary>
 internal sealed class SlappySection
 {
@@ -23,8 +23,6 @@ internal sealed class SlappySection
     // Slappy's own colours.
     public static readonly Vector4 Pink = new(1, .55f, .78f, 1);
     private static readonly Vector4 Receive = new(.72f, .28f, .52f, 1), Give = new(.82f, .50f, .12f, 1), Coral = new(1, .45f, .40f, 1);
-
-    private readonly SpeedSlider speed = new("##slappy-speed", "Slappy's speed, for everything you take part in. Right-click for 100 %.", true, Pink, Coral);
 
     // Object indices: whom the switch speaks for (the user, or the first role), and the other one. In GPose either can be someone else.
     private int lead = -1, other = -1;
@@ -192,8 +190,8 @@ internal sealed class SlappySection
         ImGui.EndTooltip();
     }
 
-    /// <summary>The speed, the heart and its buttons.</summary>
-    private void DrawLast(SlappyState state, int giver, int receiver, ref PlayingActions did, HeartParticles hearts, float wide, float gap)
+    /// <summary>The heart and its buttons.</summary>
+    private static void DrawLast(SlappyState state, int giver, int receiver, ref PlayingActions did, HeartParticles hearts, float wide, float gap)
     {
         var runs = false;
         for (var i = 0; state.Available && i < state.Running.Count; i++)
@@ -203,21 +201,8 @@ internal sealed class SlappySection
 
         var start = ImGui.GetCursorStartPos().X;
         var heart = ImGui.GetFrameHeight();
-        var button = new Vector2(MathF.Round(26 * Theme.Current.Metrics.Scale), 0);
-        var buttons = wide - Buttons.Length * button.X - (Buttons.Length - 1) * gap;
-        var climax = buttons - 2 * gap - heart;
-        var percent = climax - gap - ImGui.CalcTextSize("400 %").X;
-        ImGui.SetNextItemWidth(percent - gap);
-        did.DpsSpeed = speed.Draw(state.Speed, 0, 4, runs, none) ?? did.DpsSpeed;
-        ImGui.SameLine(start + percent, 0);
-        ImGui.AlignTextToFramePadding();
-        var shown = FancySlider.Percent(speed.Shown(state.Speed));
-        if (runs)
-            Ui.Muted(shown);
-        else
-            Ui.Hint(shown);
-
-        ImGui.SameLine(start + climax, 0);
+        var buttons = heart + 2 * gap;
+        var button = new Vector2(MathF.Floor((wide - buttons - (Buttons.Length - 1) * gap) / Buttons.Length), 0);
         if (DrawClimax(hearts, heart, (bits & 1) != 0, runs, none))
             did.Heart = (0, giver, receiver);
         for (var i = 0; i < Buttons.Length; i++)

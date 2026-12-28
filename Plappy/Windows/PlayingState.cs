@@ -20,7 +20,11 @@ internal sealed class PlayingState
 
     public bool StatusIsProblem { get; set; }
 
+    /// <summary>How fast it goes in all, with Slappy's DPS speed when <see cref="BySlappy"/>.</summary>
     public float Speed { get; set; } = 1;
+
+    /// <summary>Whether the speed is set by Slappy's DPS speed, as while a DPS of the user's runs.</summary>
+    public bool BySlappy { get; set; }
 
     public float MinSpeed { get; set; } = .25f;
 
@@ -94,9 +98,6 @@ internal struct PlayingActions
 
     /// <summary>Slappy's DPS from the giver to the receiver (object indices) at a spot, by Slappy's number: to end if it runs, otherwise to start.</summary>
     public (int Giver, int Receiver, int Spot)? Dps;
-
-    /// <summary>A new speed for Slappy's DPS, 0 to 4.</summary>
-    public float? DpsSpeed;
 
     /// <summary>
     /// One of Slappy's heart buttons was pressed: 0 climax, 1 cum or squirt, 2 clean up, 3 push out. With the two who are picked (object

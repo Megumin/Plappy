@@ -129,7 +129,7 @@ internal sealed class PreviewWindow : ToolWindow
     private void FillSlappy(string scene)
     {
         var slappy = state.Slappy;
-        (slappy.Available, slappy.DpsOn, slappy.Speed) = (scene != "slappy-old", scene != "slappy-off", 1);
+        (slappy.Available, slappy.DpsOn) = (scene != "slappy-old", scene != "slappy-off");
         slappy.Problem = scene == "problem" ? "Leave GPose first. The animation goes on outside it." : null;
         slappy.Refused = scene == "problem" ? "Sample One doesn't allow that." : null;
         slappy.People = [.. People.Take(scene == "slappy-three" ? 3 : 2).Select((name, i) => new PanelPerson(i, name, i == 0))];
@@ -151,8 +151,8 @@ internal sealed class PreviewWindow : ToolWindow
             if (!running.Remove(dps))
                 running.Add(dps);
         }
-        state.Slappy.Speed = did.DpsSpeed ?? state.Slappy.Speed;
-        state.PacedElsewhere = running.Count > 0 && state.Slappy.Speed != 1;
+        state.BySlappy = state.SpeedProblem == null && state.Slappy.Available && running.Exists(dps => dps.Mine);
+        state.MinSpeed = state.BySlappy ? 0 : Director.MinSpeed;
         rests = did.Heart?.Button == 0 ? 15 : Math.Max(0, rests - ImGui.GetIO().DeltaTime);
         state.Slappy.Hearts = running.Count == 0 ? 0 : rests > 0 ? 14 : 15;
     }

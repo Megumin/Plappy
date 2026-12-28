@@ -89,7 +89,7 @@ internal sealed class PlayingDock
                 x -= slider + 6 * scale;
                 Place(x, ImGui.GetFrameHeight());
                 ImGui.SetNextItemWidth(slider);
-                did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem) ?? did.Speed;
+                did.Speed = speed.Draw(state.Speed, state.MinSpeed, state.MaxSpeed, state.SpeedProblem == null, state.SpeedProblem, state.BySlappy ? SpeedSlider.BySlappy : null) ?? did.Speed;
             }
 
             if (!state.Plays && heading.Count != count)

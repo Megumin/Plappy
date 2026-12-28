@@ -26,7 +26,9 @@ internal static class SlappyPanelScenarios
         Check(panel is { Available: true, DpsOn: true, Problem: null, Posed: false }, "it can be used");
         Same("Ann 12, You 0, Bea 14", string.Join(", ", panel.People.Select(person => $"{person.Name} {person.Index}")), "who is here, by their roles");
 
+        Check(!panel.Paces, "without a DPS its speed does nothing");
         Same(null, panel.Toggle(12, 0, 0), "theirs into you");
+        Check(panel.Paces, "with one of yours it does");
         Same("start 12 0 True False", slappy.Asked[^1], "you receive, and aren't asked: it was your click");
         Same(new PanelDps(12, 0, 0, true), panel.Running.Single(), "seen at once");
         Same(null, panel.Toggle(0, 14, 2), "yours into theirs");
@@ -68,15 +70,19 @@ internal static class SlappyPanelScenarios
 
     public static void Posed()
     {
-        var (_, slappy, panel) = Play(true, Other("Ann", 201, 0), You(200, 1), Other("Bea", 202, 2));
+        var (director, slappy, panel) = Play(true, Other("Ann", 201, 0), You(200, 1), Other("Bea", 202, 2));
         Check(panel is { Posed: true, Problem: null, Hearts: 14 }, "without a DPS there is no climax for all");
         slappy.Poses.AddRange([(205, 200, 0), (205, 206, 1)]);
         Same(null, panel.Toggle(201, 202, 0), "two others can");
         Check(slappy.Asked is ["pose 201 202 0"] && panel is { Hearts: 15, Running: [(201, 202, 0, true)] }, "only what is among the people of the animation shows");
+        Check(panel.Paces, "and its speed is for theirs too");
+        director.Aside = true;
+        Check(!panel.Paces, "but not for an animation outside");
+        director.Aside = false;
         Same(null, panel.Toggle(201, 200, 1), "the same one into another");
         Check(panel.Running is [(201, 200, 1, true)], "which ended the first");
         Same(null, panel.Toggle(201, 200, 1), "ended");
-        Check(slappy.Asked[^1] == "unpose 201 200 1" && panel.Running.Count == 0, "it is gone");
+        Check(slappy.Asked[^1] == "unpose 201 200 1" && panel is { Running.Count: 0, Paces: false }, "it is gone");
 
         slappy.Asked.Clear();
         slappy.Idle.UnionWith(["climax 201", "clean 202"]);

@@ -26,9 +26,6 @@ internal sealed class SlappyState
     /// <summary>What runs now among them.</summary>
     public IReadOnlyList<PanelDps> Running { get; set; } = [];
 
-    /// <summary>How fast everything goes that the user takes part in: 0 to 4, with 1 as 100 %.</summary>
-    public float Speed { get; set; } = 1;
-
     /// <summary>
     /// Which of Slappy's heart buttons can be pressed: bit 0 climax, 1 cum or squirt, 2 clean up, 3 push out. The climax is off for a while
     /// after your own.

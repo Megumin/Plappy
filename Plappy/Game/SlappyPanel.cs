@@ -17,10 +17,15 @@ internal readonly record struct PanelDps(int Giver, int Receiver, int Spot, bool
 /// <param name="clock">Milliseconds, for the tests; left out, the real time.</param>
 internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<long>? clock = null)
 {
+    /// <summary>The highest DPS speed Slappy takes.</summary>
+    public const float Fastest = 4;
+
     // Asking makes lists over there and here.
     private const long Every = 250;
 
     private long next;
+    // Whether one of those that run is the user's to pace.
+    private bool yoursRuns;
 
     /// <summary>Whether a Slappy is loaded that can be told all of this.</summary>
     public bool Available { get; private set; }
@@ -39,8 +44,11 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
     /// <summary>What runs among them.</summary>
     public IReadOnlyList<PanelDps> Running { get; private set; } = [];
 
-    /// <summary>Slappy's DPS speed: 0 to 4, with 1 as 100 %.</summary>
+    /// <summary>Slappy's DPS speed: 0 to <see cref="Fastest"/>, with 1 as 100 %.</summary>
     public float Speed { get; private set; } = 1;
+
+    /// <summary>Whether <see cref="Speed"/> does anything to the animation now: a DPS runs that you take part in, or in GPose any.</summary>
+    public bool Paces => yoursRuns && director.Started && !director.Aside;
 
     /// <summary>What <see cref="Press"/> can do now: bit 0 climax, 1 cum or squirt, 2 clean up, 3 push out.</summary>
     public int Hearts { get; private set; }
@@ -81,7 +89,7 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
     public void SetSpeed(float speed)
     {
         if (slappy.Loaded && slappy.SetDpsSpeed(speed))
-            Speed = Math.Clamp(speed, 0, 4);
+            Speed = Math.Clamp(speed, 0, Fastest);
     }
 
     /// <summary>
@@ -136,12 +144,13 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
             : null;
         if (!Available)
         {
-            (Running, Speed, Hearts) = ([], 1, 0);
+            (Running, Speed, Hearts, yoursRuns) = ([], 1, 0, false);
             return;
         }
         // Slappy's own word for whose it is means who began it; here it is who takes part. It can't end just one that someone else began.
         Running = Posed ? [.. slappy.PosedPairs().Where(dps => Both(dps.Giver, dps.Receiver)).Select(dps => new PanelDps(dps.Giver, dps.Receiver, dps.Spot, true))]
             : [.. slappy.LivePairs().Where(dps => Both(dps.Giver, dps.Receiver)).Select(dps => Live(Find(dps.Giver)!.Value, Find(dps.Receiver)!.Value, dps.Spot, dps.Mine))];
+        yoursRuns = Running.Any(dps => dps.Mine);
         Speed = slappy.DpsSpeed();
         // Asked also when nothing can be pressed: Slappy only works it out for someone who keeps asking.
         var yours = !Posed || director.OnlyHere ? slappy.HeartState() : 0;

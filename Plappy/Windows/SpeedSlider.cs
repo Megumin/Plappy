@@ -1,4 +1,3 @@
-using System.Numerics;
 using Dalamud.Bindings.ImGui;
 using LinkUi;
 using Plappy.Windows.Fancy;
@@ -9,10 +8,13 @@ namespace Plappy.Windows;
 /// A slider for a speed that someone else sets. It shows the speed that was asked for until it is there: for someone who joined an animation
 /// that is once whoever started it answers, and without an answer it goes back.
 /// </summary>
-internal sealed class SpeedSlider(string id, string tip, bool small = false, Vector4? from = null, Vector4? to = null)
+internal sealed class SpeedSlider(string id, string tip, bool small = false)
 {
     /// <summary>What the animation's own speed says.</summary>
     public const string Animation = "How fast it plays, for everyone in it. It catches at 100 %; right-click goes back there.";
+
+    /// <summary>What it says while it sets Slappy's DPS speed.</summary>
+    public const string BySlappy = "How fast it plays, by Slappy & Grabby's DPS speed while your DPS runs: for everything you take part in. It catches at 100 %; right-click goes back there.";
 
     // How long an answer may take, in milliseconds, and how close to the asked speed it is one.
     private const long Patience = 2000;
@@ -32,7 +34,7 @@ internal sealed class SpeedSlider(string id, string tip, bool small = false, Vec
     {
         var now = Environment.TickCount64;
         var shown = Shown(speed);
-        var changed = FancySlider.Draw(id, ref shown, min, max, enabled, small, from, to);
+        var changed = FancySlider.Draw(id, ref shown, min, max, enabled, small);
         var dragged = enabled && ImGui.IsItemActive();
         if (changed || dragged)
             (asked, until) = (shown, now + Patience);
