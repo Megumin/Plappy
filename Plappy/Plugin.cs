@@ -59,7 +59,7 @@ public sealed class Plugin : IDalamudPlugin
         var book = new EmoteBook(data, log);
         penumbra = new PenumbraLink(pi, log);
         SilentSound.Root = () => penumbra.Root;
-        mods = new ModLibrary(config, penumbra, framework, log);
+        mods = new ModLibrary(Path.Combine(folder, "scan-cache.json"), config, penumbra, framework, log);
         slappy = new SlappyLink(pi, log);
         var heels = new HeelsLink(pi, commands);
         var glamourer = new GlamourerLink(pi, log);
@@ -126,7 +126,7 @@ public sealed class Plugin : IDalamudPlugin
                 default: playing.Toggle(); break;
             }
         }) { HelpMessage = "Open the partner animation library. \"/plappy stop\" ends what plays, \"/plappy move\" moves your character." });
-        mods.Changed();
+        mods.Start();
         if (!pi.IsDev)
             return;
         var preview = new PreviewWindow();

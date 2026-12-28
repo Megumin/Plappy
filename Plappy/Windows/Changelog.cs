@@ -40,6 +40,7 @@ internal static class Changelog
             Entry("In the settings, Each folder under Partner folders lets you say how many people each of your Penumbra folders holds."),
             Entry("In GPose, Save places keeps where everyone stands with the animation."),
             Entry("In GPose, the cast stays as you pick another animation."),
+            Entry("Your library is there right away after a restart: Plappy keeps what it read from your mods and only reads the ones that changed."),
             Entry("A short loss of Slappy & Grabby's connection no longer ends a running animation."),
             Entry("Fixed: A prop that comes with an animation could circle the player or move wrongly when the animation's mod wasn't switched on in Penumbra, or another mod used the same prop. The prop's own skeleton and motion were left out."),
             Entry("Fixed: Two people on the same Penumbra collection could both play the same role."),

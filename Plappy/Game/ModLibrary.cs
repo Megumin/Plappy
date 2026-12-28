@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using Dalamud.Plugin.Services;
 using Plappy.Library;
@@ -8,8 +9,11 @@ namespace Plappy.Game;
 /// The animation mods in Penumbra's folder, read off the framework thread, and their PAPs by content, which is how a partner's copy of a file
 /// is found: the same mod may have another folder, name or options there. Only reads.
 /// </summary>
-internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IFramework framework, IPluginLog log) : IDisposable
+internal sealed class ModLibrary(string cacheFile, Configuration config, PenumbraLink penumbra, IFramework framework, IPluginLog log) : IDisposable
 {
+    private sealed record Result(Dictionary<string, ModData> Mods, Dictionary<string, string> Places, Dictionary<string, HashSet<string>> Skeletons,
+        List<PairAnimation> Found, Dictionary<string, ModWords> Words);
+
     // A burst of changes (an import, a mass delete) is one scan.
     private const int Settle = 1500;
     // Penumbra looks through all its mods for each one it is asked about: this many a frame.
@@ -23,6 +27,8 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
     private Task? scan, index, check;
     private long wanted;
     private int generation;
+    // The scan's own: one runs at a time.
+    private ScanCache? cache;
 
     public bool Scanning => scan is { IsCompleted: false };
 
@@ -36,6 +42,9 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
 
     /// <summary>The mod folder changed (any thread): scan once it has settled.</summary>
     public void Changed() => Interlocked.Exchange(ref wanted, Environment.TickCount64 + Settle);
+
+    /// <summary>The first look, at once: there is no burst to wait out.</summary>
+    public void Start() => Interlocked.Exchange(ref wanted, Environment.TickCount64);
 
     /// <summary>Scans again when a mod was moved in Penumbra's mod list, which the guesses and the search go by: Penumbra doesn't tell.</summary>
     public void Recheck()
@@ -181,65 +190,69 @@ internal sealed class ModLibrary(Configuration config, PenumbraLink penumbra, IF
         return places;
     }
 
-    /// <summary>What a PAP moves, for telling whether two are the same; null when it can't be read.</summary>
-    private static string? Motion(string file)
-    {
-        try { return Havok.Motion(File.ReadAllBytes(file)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException) { return null; }
-    }
-
+    /// <summary>
+    /// What was read before is shown first, so the library is there at once after a restart; then the mods that changed are read again, and it is
+    /// shown anew when that made a difference.
+    /// </summary>
     private async Task Scan(string root, string folders, Dictionary<string, int> chosen, int mine)
     {
-        var read = new Dictionary<string, ModData>(StringComparer.OrdinalIgnoreCase);
+        var clock = Stopwatch.StartNew();
+        var loaded = !string.Equals(cache?.Root, root, StringComparison.OrdinalIgnoreCase);
+        if (loaded)
+            cache = ScanCache.Load(cacheFile, root);
+        var kept = cache!;
+        var shown = loaded && kept.Mods.Count > 0;
+        if (shown)
+            await Publish(Build(kept, kept.Animated(), folders, chosen), mine).ConfigureAwait(false);
+        // Off the framework thread, which publishing may have left this on.
+        var (changed, read) = await Task.Run(() =>
+        {
+            var differs = kept.Refresh((mod, e) => log.Debug($"Skipped {mod}: {e.Message}"), stop.Token);
+            return (differs, kept.Animated());
+        }, stop.Token).ConfigureAwait(false);
+        var places = await Places(read.Keys).ConfigureAwait(false);
+        // Off the framework thread again: what is new is read from its files.
+        var built = await Task.Run(() =>
+        {
+            var moved = kept.SetPlaces(places);
+            var result = !shown || changed || moved ? Build(kept, read, folders, chosen) : null;
+            try { kept.Save(cacheFile); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log.Warning(e, "Could not save what was read from the mods."); }
+            return result;
+        }, stop.Token).ConfigureAwait(false);
+        if (built != null)
+            await Publish(built, mine).ConfigureAwait(false);
+        log.Information($"Looked through the mods in {clock.Elapsed.TotalSeconds:0.0} s.");
+    }
+
+    private Result Build(ScanCache kept, Dictionary<string, ModData> read, string folders, Dictionary<string, int> chosen)
+    {
         var found = new List<PairAnimation>();
-        var bones = Race.All.ToDictionary(race => AnimPaths.Skeleton(race.Code), _ => new HashSet<string>(StringComparer.OrdinalIgnoreCase));
-        foreach (var folder in Directory.EnumerateDirectories(root))
+        var words = new Dictionary<string, ModWords>(StringComparer.OrdinalIgnoreCase);
+        foreach (var mod in read.Values)
         {
             stop.Token.ThrowIfCancellationRequested();
-            try
-            {
-                if (!File.Exists(Path.Combine(folder, "meta.json")) || ModData.Load(folder) is not { } mod)
-                    continue;
-                foreach (var option in mod.Groups.SelectMany(group => group.Options.Concat(group.Containers)).Append(mod.Default))
-                    foreach (var (path, files) in bones)
-                        if (option.Files.TryGetValue(path, out var file))
-                            files.Add(Path.Combine(folder, file));
-                if (mod.Groups.SelectMany(group => group.Options.Concat(group.Containers)).Append(mod.Default).Any(option => option.Files.Keys.Any(path => AnimPaths.Parse(path) != null)))
-                    read[mod.Folder] = mod;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException)
-            {
-                log.Debug($"Skipped {Path.GetFileName(folder)}: {e.Message}");
-            }
+            var place = kept.Places.GetValueOrDefault(mod.Folder);
+            words[mod.Folder] = ModWords.Of(mod, place);
+            try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders, chosen), file => kept.Motion(Path.Combine(mod.Folder, file), Havok.Motion))); }
+            catch (Exception e) { log.Warning(e, $"Skipped {mod.Folder}."); }
         }
-        var known = await Places(read.Keys).ConfigureAwait(false);
-        var words = new Dictionary<string, ModWords>(StringComparer.OrdinalIgnoreCase);
-        // Off the framework thread again: this reads files for seconds.
-        await Task.Run(() =>
-        {
-            foreach (var mod in read.Values)
-            {
-                stop.Token.ThrowIfCancellationRequested();
-                var place = known.GetValueOrDefault(mod.Folder);
-                words[mod.Folder] = ModWords.Of(mod, place);
-                try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders, chosen), file => Motion(Path.Combine(root, mod.Folder, file)))); }
-                catch (Exception e) { log.Warning(e, $"Skipped {mod.Folder}."); }
-            }
-            RoleGuess.Match(found);
-        }, stop.Token).ConfigureAwait(false);
-        await framework.RunOnFrameworkThread(() =>
-        {
-            if (mine != generation || stop.IsCancellationRequested)
-                return;
-            mods = read;
-            places = known;
-            Folders = [.. known.Values.SelectMany(Above).Distinct().OrderBy(path => path.Replace('/', '\u0001'), StringComparer.OrdinalIgnoreCase)];
-            skeletons = bones;
-            sizes = null;
-            log.Information($"Found {found.Count} animations in {read.Count} mods.");
-            Scanned?.Invoke(found, words);
-        }).WaitAsync(stop.Token).ConfigureAwait(false);
+        RoleGuess.Match(found);
+        return new Result(read, kept.Places, kept.Skeletons(), found, words);
     }
+
+    private Task Publish(Result result, int mine) => framework.RunOnFrameworkThread(() =>
+    {
+        if (mine != generation || stop.IsCancellationRequested)
+            return;
+        mods = result.Mods;
+        places = result.Places;
+        Folders = [.. result.Places.Values.SelectMany(Above).Distinct().OrderBy(path => path.Replace('/', '\u0001'), StringComparer.OrdinalIgnoreCase)];
+        skeletons = result.Skeletons;
+        sizes = null;
+        log.Information($"Found {result.Found.Count} animations in {result.Mods.Count} mods.");
+        Scanned?.Invoke(result.Found, result.Words);
+    }).WaitAsync(stop.Token);
 
     private static IEnumerable<string> Above(string place)
     {
