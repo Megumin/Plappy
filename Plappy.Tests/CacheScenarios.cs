@@ -47,10 +47,11 @@ internal static class CacheScenarios
         File.WriteAllText(Path.Combine(hug, "a.pap"), "three");
         Check(cache.Refresh(Skipped), "a replaced file is a change");
         Same("5", cache.Motion(Path.Combine("Hug", "a.pap"), bytes => $"{bytes.Length}"), "read again");
-        Put(root, "Hug", "Couch Hug", Pap("emote/s_pose01_loop", "a.pap"));
+        // A name of another length: two writes can get one write time, and the length then is all that tells them apart.
+        Put(root, "Hug", "Armchair Hug", Pap("emote/s_pose01_loop", "a.pap"));
         Directory.Delete(Path.Combine(root, "Kiss"), true);
         Check(cache.Refresh(Skipped), "an edited and a deleted mod");
-        Same("Couch Hug", string.Join('|', cache.Animated().Values.Select(mod => mod.Name)), "what is left");
+        Same("Armchair Hug",string.Join('|', cache.Animated().Values.Select(mod => mod.Name)), "what is left");
 
         var broken = Put(root, "Broken", "Broken", "");
         File.WriteAllText(Path.Combine(broken, "meta.json"), "{");
