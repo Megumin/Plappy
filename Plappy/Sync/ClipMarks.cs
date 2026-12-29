@@ -45,7 +45,7 @@ internal static class ClipMarks
         var marks = new Vector3[(int)Mark.Count];
         var (pelvis, head) = (Bone("j_kosi") ?? default, Bone("j_kao") ?? default);
         for (var i = 0; i < Shaft.Length; i++)
-            marks[i] = posed && bones[i] is { } bone ? bone.At : On(pelvis, Base + Along * Spacing * i);
+            marks[i] = posed && Read(i) is { } bone ? bone.At : On(pelvis, Base + Along * Spacing * i);
         marks[(int)Mark.Pussy] = Bone("iv_omanko")?.At ?? On(pelvis, Front);
         marks[(int)Mark.Butthole] = Bone("iv_koumon")?.At ?? On(pelvis, Back);
         marks[(int)Mark.PussyOut] = marks[(int)Mark.Pussy] + Vector3.Transform(FrontOut * Out, pelvis.Turn);
@@ -56,7 +56,10 @@ internal static class ClipMarks
         marks[(int)Mark.Chest] = ((Bone("j_mune_l") ?? default).At + (Bone("j_mune_r") ?? default).At) / 2;
         return marks;
 
-        (Vector3 At, Quaternion Turn)? Bone(string name) => bones[Array.IndexOf(Bones, name)];
+        (Vector3 At, Quaternion Turn)? Bone(string name) => Read(Array.IndexOf(Bones, name));
+
+        // A compressed track can leave an optional bone at NaN. Use the same estimate as on a rig without it.
+        (Vector3 At, Quaternion Turn)? Read(int i) => bones[i] is { } bone && float.IsFinite(bone.At.LengthSquared()) ? bone : null;
 
         // Two thirds of the way from the wrist to the middle finger.
         Vector3 Palm(string wrist, string finger) => Bone(wrist) is not { } from ? default : Vector3.Lerp(from.At, (Bone(finger) ?? from).At, 2 / 3f);

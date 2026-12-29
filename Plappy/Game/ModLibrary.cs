@@ -228,17 +228,30 @@ internal sealed class ModLibrary(string cacheFile, Configuration config, Penumbr
     private Result Build(ScanCache kept, Dictionary<string, ModData> read, string folders, Dictionary<string, int> chosen)
     {
         var found = new List<PairAnimation>();
+        var solo = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var words = new Dictionary<string, ModWords>(StringComparer.OrdinalIgnoreCase);
         foreach (var mod in read.Values)
         {
             stop.Token.ThrowIfCancellationRequested();
             var place = kept.Places.GetValueOrDefault(mod.Folder);
             words[mod.Folder] = ModWords.Of(mod, place);
-            try { found.AddRange(RoleGuess.Find(mod, PeopleHint.Of(place, folders, chosen), file => kept.Motion(Path.Combine(mod.Folder, file), Havok.Motion))); }
-            catch (Exception e) { log.Warning(e, $"Skipped {mod.Folder}."); }
+            try
+            {
+                var hint = PeopleHint.Of(place, folders, chosen);
+                if (hint?.Paired == false)
+                    solo.Add(mod.Folder);
+                found.AddRange(RoleGuess.Find(mod, hint, file => Motion(Path.Combine(mod.Folder, file)), file => kept.Timing(Path.Combine(mod.Folder, file))));
+            }
+            catch (Exception e) when (e is not OperationCanceledException) { log.Warning(e, $"Skipped {mod.Folder}."); }
         }
-        RoleGuess.Match(found);
+        RoleGuess.Match(found, read, Motion, solo, kept.Timing);
         return new Result(read, kept.Places, kept.Skeletons(), found, words);
+
+        string? Motion(string file)
+        {
+            stop.Token.ThrowIfCancellationRequested();
+            return kept.Motion(file, Havok.Motion);
+        }
     }
 
     private Task Publish(Result result, int mine) => framework.RunOnFrameworkThread(() =>

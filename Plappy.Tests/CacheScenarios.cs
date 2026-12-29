@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
 using Plappy.Library;
 using static Plappy.Tests.Support;
 
@@ -59,6 +61,48 @@ internal static class CacheScenarios
         cache.Refresh((_, _) => skipped++);
         cache.Refresh((_, _) => skipped++);
         Same(2, skipped, "a mod that can't be read is tried again");
+    });
+
+    public static void Timing() => InFolder((root, file) =>
+    {
+        var pap = new byte[4400];
+        "pap "u8.CopyTo(pap);
+        void Write(int at, int value) => BinaryPrimitives.WriteInt32LittleEndian(pap.AsSpan(at), value);
+        Write(4, 0x20001);
+        Write(8, 1 | (801 << 16));
+        Write(14, 26);
+        Write(18, 66);
+        Write(22, pap.Length);
+        "cbem_test"u8.CopyTo(pap.AsSpan(26));
+        byte[] tag = [0x1e, 0x0d, 0xb0, 0xca, 0xce, 0xfa, 0x11, 0xd0, 2, 10, 28];
+        tag.CopyTo(pap, 66);
+        "hk_2014.1.0-r1"u8.CopyTo(pap.AsSpan(77));
+        "hkaInterleavedUncompressedAnimation"u8.CopyTo(pap.AsSpan(102));
+        byte[] node = [8, 0x48, 0x8e, 0, 2];
+        node.CopyTo(pap, 200);
+        BinaryPrimitives.WriteSingleLittleEndian(pap.AsSpan(205), 3.5f);
+        pap[^2] = 0x0e;
+        var expected = new ClipTiming(3.5f, 801) { Unpadded = Convert.ToHexString(SHA1.HashData(pap.AsSpan(66, pap.Length - 67))) };
+        Same(expected, ClipMove.Timing(pap, pap.Length), "timing and motion before the tag's alignment byte");
+        var cache = ScanCache.Load(file, root);
+        var path = Path.Combine(root, "a.pap");
+        File.WriteAllBytes(path, pap);
+        cache.Motions["a.pap"] = new CachedMotion(FileStamp.Of(path)!, "original");
+        Same(expected, cache.Timing("a.pap"), "an older cached motion gains its timing");
+        cache.Save(file);
+        var again = ScanCache.Load(file, root);
+        Same("original", again.Motions["a.pap"].Motion, "no change to cached file identity");
+        Same(expected, again.Motions["a.pap"].Timing!.Value, "the timing was saved");
+        Same(default, ClipMove.Timing(pap.AsSpan(0, 208), pap.Length), "a truncated duration");
+        pap[204] = 8;
+        Same(default, ClipMove.Timing(pap, pap.Length), "a different class");
+        pap[204] = 2;
+        pap[8] = 2;
+        Same(default, ClipMove.Timing(pap, pap.Length), "a multi-clip PAP");
+        Write(8, 1 | (1201 << 16));
+        Same(default, ClipMove.Timing(pap, pap.Length), "unsupported body");
+        Write(14, int.MaxValue);
+        Same(default, ClipMove.Timing(pap, pap.Length), "bad offset");
     });
 
     public static void Unusable() => InFolder((root, file) =>

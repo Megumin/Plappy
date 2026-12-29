@@ -35,31 +35,40 @@ internal static partial class OptionPick
     /// <param name="root">The mod's folder on disk.</param>
     /// <param name="partner">The other person's race, or null when it isn't known.</param>
     /// <param name="current">The options on in the user's collection, by group; null when the mod isn't on there.</param>
-    public static RoleFiles? Files(ModData mod, string root, AnimRole role, Race race, Race? partner, IReadOnlyDictionary<string, List<string>>? current)
+    /// <param name="available">When retrying a broken path, only consider present files of the same role, option and timeline.</param>
+    public static RoleFiles? Files(ModData mod, string root, AnimRole role, Race race, Race? partner, IReadOnlyDictionary<string, List<string>>? current,
+        Func<string, bool>? available = null)
     {
         var keys = role.Keys();
         var picks = mod.Groups.ToDictionary(group => group, group => Fixed(role, group) ?? Current(current, group) ?? group.DefaultPicks());
+        // A fixed main takes precedence over every other group. In a compilation hundreds of unrelated options can share its key.
+        var fixedMain = mod.Groups.Any(group => group.Kind != GroupKind.Combining && Fixed(role, group) is { Count: > 0 } pinned &&
+            group.Options.Any(option => pinned.Contains(option.Name) && HasLoop(option)));
         ModOption? best = null;
         ModGroup? bestGroup = null;
         // With no option on that has the clip, the collection plays the files that are always on: an option left off doesn't go before those.
-        var bestScore = current != null && Clips(mod.Default).Any(pap => role.Female == null || Race.Of(pap.Race)?.Female == role.Female) &&
+        var bestScore = current != null && Clips(mod.Default).Any(pap => role.Accepts(pap.Race)) &&
             !mod.Groups.Any(group => Fixed(role, group) == null && Chosen(group).Exists(HasLoop)) ? ChosenScore - 1 : float.NegativeInfinity;
         foreach (var group in mod.Groups)
         {
+            var pinned = Fixed(role, group);
+            if (fixedMain && pinned == null)
+                continue;
             var containers = group.Kind == GroupKind.Combining ? group.Containers : group.Options;
             var active = group.Active(picks[group]).ToList();
             var chosen = Chosen(group);
             foreach (var option in containers)
             {
-                if (!HasLoop(option))
+                // A disabled group can be the other role on this very emote. It is never a fallback for this one.
+                if (group.Kind != GroupKind.Combining && pinned != null && !pinned.Contains(option.Name) || !HasLoop(option))
                     continue;
                 // A combination has no name to go by: only the one picked counts.
                 if (group.Kind == GroupKind.Combining && !active.Contains(option))
                     continue;
                 var (score, lost) = Read($"{group.Name} {option.Name}", race, partner);
                 var on = chosen.Contains(option);
-                if (Fixed(role, group) is { } pinned)
-                    score += pinned.Contains(option.Name) ? 1000 : -1000;
+                if (pinned != null)
+                    score += 1000;
                 else if (!on && RoleGuess.IsOff(option.Name))
                     score -= 3;
                 // A name for another race or sex was picked for somebody else. One for another size may only sound like it ("Normal" speed), so it
@@ -82,7 +91,7 @@ internal static partial class OptionPick
         var ordered = mod.Groups.Select((group, i) => (Group: group, Index: i)).OrderByDescending(row => row.Group.Priority).ThenByDescending(row => row.Index).ToList();
         // The clip that leads in may be in an option of its own. One with a loop too is another version of the role, and its lead-in goes with that.
         var leads = ordered.SelectMany(row => (row.Group == bestGroup ? new[] { best! } : []).Concat(row.Group.Active(picks[row.Group]).Where(option => !HasLoop(option)))).Append(mod.Default).ToList();
-        var paps = Paps(sources, leads, keys, race, role.Female);
+        var paps = Paps(sources, leads, keys, race, role, available == null ? null : file => available(Full(root, file)));
         if (paps == null)
             return null;
 
@@ -202,8 +211,9 @@ internal static partial class OptionPick
     /// Among several timelines, the one with the nearest clip.
     /// </summary>
     /// <param name="leads">Where the clip that leads into it may be, strongest first.</param>
-    /// <param name="female">Whose clips to pick from, whatever the body; null for all.</param>
-    private static (string Key, Dictionary<string, string> Files)? Paps(List<ModOption> sources, List<ModOption> leads, List<string> keys, Race race, bool? female)
+    /// <param name="role">Restricts the paths to those of this role, whatever body plays it.</param>
+    private static (string Key, Dictionary<string, string> Files)? Paps(List<ModOption> sources, List<ModOption> leads, List<string> keys,
+        Race race, AnimRole role, Func<string, bool>? available)
     {
         foreach (var source in sources)
         {
@@ -216,7 +226,9 @@ internal static partial class OptionPick
             var loop = found.Select(file => file.Pap.Key).Distinct()
                 .OrderByDescending(each => AnimPaths.BaseKey(each) == key).ThenByDescending(each => each.EndsWith("_loop", StringComparison.Ordinal)).ThenBy(each => each, StringComparer.Ordinal)
                 .First();
-            var files = new Dictionary<string, string>(StringComparer.Ordinal) { [loop] = Nearest(found, loop)! };
+            if (Nearest(found, loop) is not { } main)
+                return null;
+            var files = new Dictionary<string, string>(StringComparer.Ordinal) { [loop] = main };
             var start = AnimPaths.BaseKey(loop) + "_start";
             if (leads.Select(option => Nearest(Clips(option), start)).FirstOrDefault(file => file != null) is { } lead)
                 files[start] = lead;
@@ -225,10 +237,11 @@ internal static partial class OptionPick
         return null;
 
         List<(PapPath Pap, string Local)> Clips(ModOption option) => [.. option.Files.Select(file => (Pap: AnimPaths.Parse(file.Key), Local: file.Value)).Where(file => file.Pap != null)
-            .Select(file => (Pap: file.Pap!.Value, file.Local)).Where(file => female == null || Race.Of(file.Pap.Race)?.Female == female)];
+            .Select(file => (Pap: file.Pap!.Value, file.Local)).Where(file => role.Accepts(file.Pap.Race))];
 
         string? Nearest(List<(PapPath Pap, string Local)> found, string wanted) => found.Where(file => file.Pap.Key == wanted)
-            .OrderByDescending(file => Closeness(file.Pap.Race)).ThenBy(file => file.Pap.Race, StringComparer.Ordinal).Select(file => file.Local).FirstOrDefault();
+            .OrderByDescending(file => Closeness(file.Pap.Race)).ThenBy(file => file.Pap.Race, StringComparer.Ordinal)
+            .Where(file => available == null || Race.Of(file.Pap.Race) != null && available(file.Local)).Select(file => file.Local).FirstOrDefault();
 
         int Closeness(string code) => code == race.Code ? 4
             : Race.Of(code) is not { } other ? 0

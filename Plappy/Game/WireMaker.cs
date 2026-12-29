@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Numerics;
 using Dalamud.Plugin.Services;
 using Plappy.Library;
 using Plappy.Sync;
@@ -6,10 +7,10 @@ using Plappy.Sync;
 namespace Plappy.Game;
 
 /// <summary>
-/// The figures of one animation, with how they are framed, the DPS their clips look like and the degrees each role was turned by for it (none when
+/// The figures of one animation, with how they are framed, the DPS their clips look like and the turns and spacing found for it (none when
 /// a figure is missing); or why there are none.
 /// </summary>
-internal sealed record Wire(IReadOnlyList<WireActor> Actors, (System.Numerics.Vector2 Centre, float Side) Fit, IReadOnlyList<DpsLink> Dps, IReadOnlyList<float> Turns, string Problem);
+internal sealed record Wire(IReadOnlyList<WireActor> Actors, (Vector2 Centre, float Side) Fit, IReadOnlyList<DpsLink> Dps, IReadOnlyList<float> Turns, Vector2 Shift, string Problem);
 
 /// <summary>
 /// Turns animation files into stick figures: reads them on a task, samples one per tick with the game's Havok on the framework thread, and
@@ -72,21 +73,22 @@ internal sealed class WireMaker(string folder, Director director, PenumbraLink p
                 problem = clip.Problem;
         }
         IReadOnlyList<float> turns = [];
+        Vector2 shift = default;
         IReadOnlyList<DpsLink> dps = [];
         // With a figure missing, the others aren't the roles in order.
         if (actors.Count == animation.Roles.Count)
         {
-            turns = FacingGuess.Find(actors, animation.FacingHeld);
-            actors = [.. actors.Zip(FacingGuess.Put(animation, turns).Roles, (actor, role) => actor with { Place = Placement.Of(role) })];
-            dps = DpsGuess.Find(actors, DpsGuess.Words(animation, found.Roles.Select(role => role.Files!)));
+            (turns, shift) = FacingGuess.Align(animation, actors);
+            actors = [.. actors.Zip(FacingGuess.Put(animation, turns, shift).Roles, (actor, role) => actor with { Place = Placement.Of(role) })];
+            dps = DpsGuess.Find(actors, animation, found.Roles.Select(role => role.Files!));
         }
-        var wire = new Wire(actors, WireView.Fit(actors, Yaw), dps, turns, actors.Count > 0 ? string.Empty : problem);
+        var wire = new Wire(actors, WireView.Fit(actors, Yaw), dps, turns, shift, actors.Count > 0 ? string.Empty : problem);
         made[animation.Id] = (animation, wire);
         return wire;
     }
 
     /// <summary>The animation as it is played, with the roles turned round that face the wrong way; null while its figures are being made.</summary>
-    public PairAnimation? Placed(PairAnimation animation) => Get(animation) is { } wire ? FacingGuess.Put(animation, wire.Turns) : null;
+    public PairAnimation? Placed(PairAnimation animation) => Get(animation) is { } wire ? FacingGuess.Put(animation, wire.Turns, wire.Shift) : null;
 
     /// <summary>
     /// Looks once a second whether the animation still has the files it was made from: an option switched in Penumbra changes them, and with them

@@ -99,12 +99,17 @@ internal sealed class WireClip
                 {
                     points[i] = new Vector3[each];
                     for (var j = 0; j < each; j++)
-                        points[i][j] = new Vector3((float)reader.ReadHalf(), (float)reader.ReadHalf(), (float)reader.ReadHalf());
+                    {
+                        var point = new Vector3((float)reader.ReadHalf(), (float)reader.ReadHalf(), (float)reader.ReadHalf());
+                        if (!float.IsFinite(point.LengthSquared()))
+                            throw new InvalidDataException("A point has no position.");
+                        points[i][j] = point;
+                    }
                 }
                 return points;
             }
         }
-        catch (EndOfStreamException)
+        catch (Exception e) when (e is EndOfStreamException or InvalidDataException)
         {
             return null;
         }
@@ -116,6 +121,24 @@ internal readonly record struct WireActor(WireClip Clip, Placement Place, float 
 {
     /// <summary>A mark's place from the first role's spot, <paramref name="time"/> seconds into the animation.</summary>
     public Vector3 At(Mark mark, float time) => Place.Put(Clip.At(mark, time + Lead));
+
+    /// <summary>Two exports of the same role can differ in facial animation or compression. Don't turn one to invent contact.</summary>
+    public bool SamePose(WireActor other)
+    {
+        return Place == other.Place && Lead == other.Lead && Clip.Duration == other.Clip.Duration &&
+            Same(Clip.Frames, other.Clip.Frames) && Same(Clip.Marks, other.Clip.Marks);
+
+        static bool Same(Vector3[][] a, Vector3[][] b)
+        {
+            if (a.Length != b.Length)
+                return false;
+            for (var frame = 0; frame < a.Length; frame++)
+                for (var i = 0; i < a[frame].Length; i++)
+                    if (Vector3.DistanceSquared(a[frame][i], b[frame][i]) > .01f * .01f)
+                        return false;
+            return true;
+        }
+    }
 }
 
 /// <summary>

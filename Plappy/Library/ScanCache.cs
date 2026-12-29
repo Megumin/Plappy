@@ -15,8 +15,14 @@ internal sealed record FileStamp(long Written, long Length)
 /// <summary>One mod folder as read: <see cref="Mod"/> only when it has animations, and its files for skeletons by game path.</summary>
 internal sealed record CachedMod(FileStamp Meta, ModData? Mod, Dictionary<string, List<string>>? Skeletons);
 
+/// <summary>Length and authored skeleton of a single body clip. A zero length means unknown.</summary>
+internal readonly record struct ClipTiming(float Seconds, ushort Model)
+{
+    public string? Unpadded { get; init; }
+}
+
 /// <summary>What one animation file moves; null for a file that isn't an animation.</summary>
-internal sealed record CachedMotion(FileStamp File, string? Motion);
+internal sealed record CachedMotion(FileStamp File, string? Motion, ClipTiming? Timing = null);
 
 /// <summary>
 /// What a scan read from the mods, kept on disk so the next one reads only what changed. It keeps what goes into finding animations, not what
@@ -148,15 +154,39 @@ internal sealed class ScanCache
             if (FileStamp.Of(full) is not { } stamp)
                 return null;
             string? motion;
-            try { motion = of(File.ReadAllBytes(full)); }
+            var bytes = File.ReadAllBytes(full);
+            try { motion = of(bytes); }
             catch (Exception e) when (e is InvalidDataException or ArgumentException) { motion = null; }
-            Motions[file] = new CachedMotion(stamp, motion);
+            Motions[file] = new CachedMotion(stamp, motion, ClipMove.Timing(bytes, bytes.Length));
             dirty = true;
             return motion;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return null;
+        }
+    }
+
+    /// <summary>For a motion the scan asked about. Fill in missing timings on demand, retaining old file hashes.</summary>
+    public ClipTiming Timing(string file)
+    {
+        if (!Motions.TryGetValue(file, out var kept) || kept.Motion == null)
+            return default;
+        if (kept.Timing is { } known)
+            return known;
+        try
+        {
+            using var stream = File.OpenRead(Path.Combine(Root, file));
+            Span<byte> prefix = stackalloc byte[(int)Math.Min(4096, stream.Length)];
+            stream.ReadExactly(prefix);
+            var timing = ClipMove.Timing(prefix, stream.Length, stream);
+            Motions[file] = kept with { Timing = timing };
+            dirty = true;
+            return timing;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return default;
         }
     }
 

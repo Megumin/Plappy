@@ -548,6 +548,14 @@ internal static class SyncScenarios
         var older = stream.ToArray();
         older[3] = (byte)'1';
         Check(WireClip.Read(new MemoryStream(older)) == null, "one kept by an older version is made again");
+        var damaged = stream.ToArray();
+        BitConverter.GetBytes(Half.NaN).CopyTo(damaged, damaged.Length - 2);
+        Check(WireClip.Read(new MemoryStream(damaged)) == null, "an older sample with a nonfinite mark is made again");
+        var bones = new (Vector3, Quaternion)?[ClipMarks.Bones.Length];
+        bones[Array.IndexOf(ClipMarks.Bones, "j_kosi")] = (Vector3.UnitY, Quaternion.Identity);
+        var inferred = ClipMarks.From(bones, false);
+        bones[Array.IndexOf(ClipMarks.Bones, "iv_omanko")] = (new Vector3(float.NaN), Quaternion.Identity);
+        Check(ClipMarks.From(bones, false).SequenceEqual(inferred), "an invalid optional marker uses the same estimate as a missing one");
         Check(WireClip.Read(new MemoryStream([1, 2, 3])) == null && WireClip.Read(new MemoryStream(stream.ToArray()[..^4])) == null, "a damaged file");
         Check(WireClip.Lines.All(line => line.From < WireClip.Joints.Length && line.To < WireClip.Joints.Length), "every line has its joints");
 

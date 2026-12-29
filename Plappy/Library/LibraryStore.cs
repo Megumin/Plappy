@@ -218,6 +218,21 @@ internal sealed class LibraryStore(string path)
         found.Clear();
         foreach (var animation in animations)
             found[animation.Id] = animation;
+        // A pair split by size used to have just the two keys as its id. Keep a saved id on the author's explicit default,
+        // without changing the note, the scan result or any version that already has notes of its own.
+        var defaults = found.Values.Where(a => a.Roles.Count == 2 && a.Id.EndsWith("(Default)", StringComparison.OrdinalIgnoreCase))
+            .GroupBy(a => $"{a.Roles[0].Mod}|{a.Roles[0].Key}|{a.Roles[1].Key}", StringComparer.OrdinalIgnoreCase);
+        foreach (var versions in defaults)
+        {
+            var old = versions.Key;
+            if (versions.ToList() is not [var pair] || !notes.Animations.ContainsKey(old) || notes.Animations.ContainsKey(pair.Id) || found.ContainsKey(old) ||
+                !pair.Id.StartsWith(old + "|", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var copy = pair.Clone();
+            copy.Id = old;
+            found.Remove(pair.Id);
+            found[old] = copy;
+        }
         Changed();
     }
 

@@ -65,6 +65,18 @@ internal static class FacingScenarios
         Same("0 180 0", Guess(first, Away, second), "in any order");
         Same("0 180 180", Guess(Away, first, second), "both, when the first is the odd one");
         Same("0 180 0", Guess(first, Away, Body(new Vector3(1.5f, 0, 0), Upright)), "someone who watches stays");
+
+        var third = Body(new Vector3(3, 0, 0), Upright);
+        var moving = Into(spot);
+        string Turn() => string.Join(' ', FacingGuess.Find([Away, third, moving], i => i == 1));
+        foreach (var joint in new[] { 0, 3, WireClip.Head })
+        {
+            moving.Clip.Frames[0][joint] = new Vector3(0, joint * .12f, -.5f);
+            third.Clip.Frames[0][joint] = new Vector3(0, joint * .12f, .5f);
+        }
+        Same("0 0 0", Turn(), "turning towards one partner would put both givers in the same place");
+        third.Clip.Frames[0][WireClip.Head].Z += .4f;
+        Same("0 0 180", Turn(), "one partner leaning away leaves room for the turn");
     }
 
     public static void Places()
@@ -172,7 +184,44 @@ internal static class FacingScenarios
         };
     }
 
-    /// <summary>Two real mods, by their files' hashes; left out without the folder.</summary>
+    public static void Spacing()
+    {
+        WireActor Standing(float reach, float duration = 1, ushort race = 801)
+        {
+            var pose = Body(Vector3.UnitY, Upright, head: new Vector3(-.062f, 1.5f, reach),
+                left: new Vector3(-.12f, 1.4f, .4f), right: new Vector3(.12f, 1.4f, .4f));
+            var frame = pose.Clip.Frames[0];
+            frame[0] = Vector3.UnitY;
+            frame[3] = new Vector3(0, 1.4f, 0);
+            frame[WireClip.Head] = new Vector3(0, 1.55f, reach);
+            return new WireActor(new WireClip { Race = race, Duration = duration, Frames = [frame], Marks = pose.Clip.Marks, Posed = false, Rigged = true }, default, 0);
+        }
+        var pair = new PairAnimation { Name = "Standing kiss", Roles = [new AnimRole(), new AnimRole()] };
+        var first = Standing(.12f);
+        var second = Standing(.16f);
+        var (turn, shift) = FacingGuess.Align(pair, [first, second]);
+        Check(turn is [0, 180], "turn the second role of an overlapping upright kiss");
+        Near(.28f, shift.Y, .0001f, "the lips meet");
+        var placed = FacingGuess.Put(pair, turn, shift);
+        Same(default, Placement.Of(pair.Roles[1]), "automatic spacing isn't saved");
+        Same(default, Placement.Of(placed.Roles[0]), "the first role is anchored");
+        Near(.28f, placed.Roles[1].Forward, .0001f, "the shift is used for play");
+        Same(shift, FacingGuess.Align(pair, [second, first]).Shift, "either role can be the anchor");
+        pair.Name = "Standing hug";
+        Near(.4f, FacingGuess.Align(pair, [first, second]).Shift.Y, .0001f, "arms meet the opposite upper body");
+        Same(default, FacingGuess.Align(pair, [first, Standing(.12f)]).Shift, "two exports of the same motion");
+        Same(default, FacingGuess.Align(pair, [first, Standing(.16f, 2)]).Shift, "unrelated loop lengths");
+        Same(default, FacingGuess.Align(pair, [first, Standing(.16f, race: 1201)]).Shift, "unsupported body");
+        Same(default, FacingGuess.Align(pair, [first, second with { Place = Nudges[0] }]).Shift, "a hand placement");
+        pair.Name = "Hug from behind";
+        Same(default, FacingGuess.Align(pair, [first, second]).Shift, "a same-facing hug");
+        pair.Name = "Standing hug";
+        pair.Roles[1].FacingByHand = true;
+        Check(FacingGuess.Align(pair, [first, second]) is ([0, 0], { X: 0, Y: 0 }), "as authored keeps facing and spacing");
+        Check(first.SamePose(Standing(.12f)) && !first.SamePose(second), "the entire pose, including the head, counts");
+    }
+
+    /// <summary>Real mods, by their files' hashes; left out without the folder.</summary>
     public static void Real()
     {
         if (Environment.GetEnvironmentVariable(Wireframes) is not { Length: > 0 } folder)
@@ -181,7 +230,22 @@ internal static class FacingScenarios
             return;
         }
         Pair("0 180", "7058CCD0A4A7EF2DDD7765EA07848F3E510E53AA", "E72E55D9BD7A9DFAECF9A81EA0013072FE46A1AB", "Archback Missionary");
+        Pair("0 180", "546872165E101FDC50D56ECEBA949189F62992B2", "EBE88AEA2EBB30D327B099054098387B6E5DF4C9", "Global Mating Press");
         Pair("0 0", "EA9DC4581A3C9626608A6DBB2CA22520BE19E9F2", "E9D7ED95FFE559AA2AF3119426858C8DA9BE070A", "Bent and Upright Doggy");
+        if (Read("D56E42F389F2AF1991784A2FC81C23972F7565B1") is { } f && Read("A2B0CC66E33393943C199E94D90BD96D42F898BF") is { } m)
+        {
+            Same("0 0", Guess(f, m), "Held Close is already lined up");
+            Check(DpsGuess.Find([f, m], "") is [{ Giver: 1, Receiver: 0, Spot: 0 }], "Held Close, vaginal despite the other mark being nearer");
+        }
+        if (Read("C833692F72708DCB6C1C50AB1325BABC832FE6B5") is { } a && Read("1062EE90CE60776F7DEA988703CD4C52836D6C33") is { } b)
+        {
+            var pair = new PairAnimation { Name = "Kissing While Standing", Roles = [new AnimRole(), new AnimRole()] };
+            var (turn, shift) = FacingGuess.Align(pair, [a, b]);
+            Near(.28f, shift.Length(), .02f, "standing kiss spacing");
+            var second = b with { Place = Placement.Of(FacingGuess.Put(pair, turn, shift).Roles[1]) };
+            Check(Enumerable.Range(0, 24).Count(i => Vector3.Distance(a.At(Mark.Mouth, i * a.Clip.Duration / 24),
+                second.At(Mark.Mouth, i * b.Clip.Duration / 24)) < .06f) >= 18, "standing kiss contact through a loop");
+        }
 
         void Pair(string expected, string one, string other, string name)
         {

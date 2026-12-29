@@ -238,9 +238,15 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         var current = YourCollection is { } collection ? penumbra.Options(collection, role.Mod) : null;
         try
         {
-            var files = OptionPick.Files(mod, Path.Combine(root, role.Mod), role, race, partner, current);
+            var folder = Path.Combine(root, role.Mod);
+            var files = OptionPick.Files(mod, folder, role, race, partner, current);
+            if (files != null && files.Paps.Values.Any(file => !File.Exists(file)))
+            {
+                files = OptionPick.Files(mod, folder, role, race, partner, current, File.Exists);
+                if (files == null)
+                    return (null, $"{mod.Name} is missing a file.");
+            }
             return files == null ? (null, $"{mod.Name} has no animation for {role.Name}.")
-                : !File.Exists(files.Main) ? (null, $"{mod.Name} is missing a file.")
                 : book.Timeline(files.Key) == null ? (null, $"The game has no animation called {files.Key}.")
                 : (files, string.Empty);
         }

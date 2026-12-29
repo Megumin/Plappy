@@ -245,8 +245,10 @@ internal sealed partial class LibraryWindow
         {
             if (turn == 0)
                 continue;
-            Notice.Draw(Paint.Violet, FontAwesomeIcon.Undo, $"Facing: {RoleName(animation.Roles[role], role)} is turned around, automatic");
-            Ui.Tooltip("As the mod has it, they would face away from each other. Change it with Edit roles.");
+            var spacing = wire.Shift == default ? "" : $" and moved {wire.Shift.Length() * 100:0} cm";
+            Notice.Draw(Paint.Violet, FontAwesomeIcon.Undo, $"Facing: {RoleName(animation.Roles[role], role)} is turned around{spacing}, automatic");
+            Ui.Tooltip(wire.Shift == default ? "As the mod has it, they would face away from each other. Change it with Edit roles."
+                : "The two upright poses overlap. Plappy lines them up horizontally. Choose As authored in Edit roles to keep the original positions.");
         }
     }
 
@@ -519,7 +521,7 @@ internal sealed partial class LibraryWindow
                 if (ImGui.Selectable($"{each.Name}##{each.Folder}", each.Folder == role.Mod))
                 {
                     (role.Mod, role.Key) = (each.Folder, string.Empty);
-                    (role.Variants, role.KeyByHand, role.Female) = ([], false, null);
+                    (role.Variants, role.KeyByHand, role.Female, role.ClipRaces) = ([], false, null, []);
                     role.Options.Clear();
                 }
             ImGui.EndCombo();
@@ -542,7 +544,7 @@ internal sealed partial class LibraryWindow
                     // One of the role's own is a pick among them; any other emote is another role.
                     (role.Key, role.KeyByHand) = (key, role.Variants.Contains(key));
                     if (!role.KeyByHand)
-                        (role.Variants, role.Female) = ([], null);
+                        (role.Variants, role.Female, role.ClipRaces) = ([], null, []);
                 }
             ImGui.EndCombo();
         }
@@ -594,7 +596,7 @@ internal sealed partial class LibraryWindow
     {
         var how = !role.FacingByHand ? 0 : role.Turn == 0 ? 1 : 2;
         if (Ui.LabeledCombo("Facing", "##facing", ref how, ["Automatic", "As authored", "Turned"],
-                "Automatic, Plappy turns this role around when the bodies only meet that way. The other two keep it as the mod has it, or turned, and let you set the turn below."))
+                "Automatic turns the role when the bodies only meet that way. For an overlapping standing hug or kiss it also adjusts the spacing. The other choices keep your own placement and let you set the turn below."))
             (role.Turn, role.FacingByHand) = (how != 2 ? 0 : role.Turn == 0 ? 180 : role.Turn, how != 0);
         if (how == 0 && firstTurned)
             Notice.Draw(Severity.Info, "The first role is turned by hand, so this one stays as authored.");

@@ -60,6 +60,7 @@ internal static class DpsScenarios
         Same($"0>1:{Pussy}", Guess("Cuddles", Into(front), lying), "a posed shaft counts more than a soft name");
         Same($"0>1:{Butthole}", Guess("Reverse Cowgirl (anal)", Into(front), lying), "the name says which of the two");
         Same(string.Empty, Guess("Thigh job", Into(front), lying), "or that it is neither");
+        Same(string.Empty, Guess("Chest Grind", Into(front), lying), "a grind is external");
         Same(string.Empty, Guess("Test", Body(new Vector3(0, .1f, .4f), Upright, shaft: Line(new Vector3(0, .5f, 1), new Vector3(0, .5f, 1.2f))), lying), "through nothing");
 
         var moved = Into(front) with { Place = new Placement(0, 0, 1, 0) };
@@ -117,6 +118,83 @@ internal static class DpsScenarios
         List<DpsLink> both = [new(0, 2, Pussy), new(1, 2, Butthole), new(2, 1, Mouth)];
         Check(DpsGuess.OnBodies(both, _ => true).SequenceEqual(both), "as it is on a female body");
         Check(DpsGuess.OnBodies(both, _ => false).SequenceEqual([new DpsLink(0, 2, Butthole), new DpsLink(2, 1, Mouth)]), "a male one has one of the two");
+    }
+
+    public static void Contacts()
+    {
+        var recipient = Body(default, Lying);
+        var front = Of(recipient, Mark.Pussy);
+        WireActor Into(Vector3 point, float direction) => Body(new Vector3(1, 0, 0), Upright,
+            shaft: Line(point + Vector3.UnitZ * direction * .1f, point - Vector3.UnitZ * direction * .05f));
+        Same("", Guess("Bed Snuggles", Into(front, 1), recipient), "a static hug can have a posed shaft");
+        Same($"0>1:{Pussy}", Guess("Ball Dance", Into(front, 1), recipient), "the replaced dance doesn't erase a direct hit");
+        Same("", Guess("Vaginal", Into(front + Vector3.UnitX, 1), recipient), "a label cannot create contact");
+        foreach (var frame in recipient.Clip.Marks)
+        {
+            frame[(int)Mark.Pussy] = default;
+            frame[(int)Mark.Butthole] = new Vector3(0, .01f, 0);
+            frame[(int)Mark.PussyOut] = -Vector3.UnitZ;
+            frame[(int)Mark.ButtholeOut] = Vector3.UnitZ;
+        }
+        var a = Into(default, 1);
+        var b = Into(new Vector3(0, .01f, 0), -1);
+        var two = DpsGuess.Find([a, b, recipient], "DP");
+        Check(two.Contains(new DpsLink(0, 2, Butthole)) && two.Contains(new DpsLink(1, 2, Pussy)),
+            "two near ties use both directions together");
+        var label = new PairAnimation { Roles = [new AnimRole { Name = "Giving (Anal)" }, new AnimRole(), new AnimRole()] };
+        label.Roles[1].Options["Choose"] = ["Vaginal", "Anal"];
+        RoleFiles Pick(string option) => new("", new Dictionary<string, string>(), new Dictionary<string, string>(), option);
+        RoleFiles[] files = [Pick(""), Pick("Choose: Vaginal"), Pick("")];
+        var named = DpsGuess.Find([a, Into(default, 1), recipient], label, files);
+        Check(named.Contains(new DpsLink(0, 2, Butthole)) && named.Contains(new DpsLink(1, 2, Pussy)), "the two givers can name different spots");
+        Same("Giving (Anal) Vaginal", DpsGuess.Words(label, files), "unused alternatives do not count");
+
+        // The animated marker is farther than the static one. Its movement relative to the hip, and the direction, agree.
+        var frames = Enumerable.Range(0, 8).Select(_ => new Vector3[WireClip.Joints.Length]).ToArray();
+        var track = Body(default, Lying).Clip.Marks;
+        var moving = new WireActor(new WireClip { Race = 801, Duration = 1, Frames = frames, Marks = track, Posed = false, Rigged = true }, default, 0);
+        for (var i = 0; i < frames.Length; i++)
+        {
+            frames[i][0] = new Vector3(0, 0, -.15f);
+            track[i][(int)Mark.Pussy] = new Vector3(.062f, 0, i % 2 * .025f);
+            track[i][(int)Mark.PussyOut] = track[i][(int)Mark.Pussy] + Vector3.UnitZ * .1f;
+            track[i][(int)Mark.Butthole] = new Vector3(.015f, 0, 0);
+        }
+        Same($"0>1:{Pussy}", Guess("Test", a, moving), "one independently animated opening");
+        Same($"0>1:{Butthole}", Guess("Anal", a, moving), "an explicit choice still comes first");
+        Same($"0>1:{Butthole}", Guess("Test", b, moving), "the moving opening faces away");
+        Same("", Guess("Test", Into(Vector3.UnitX, 1), moving), "an animated spot alone cannot make a link");
+        foreach (var frame in track)
+            frame[(int)Mark.Pussy] = new Vector3(.062f, 0, 0);
+        Same($"0>1:{Butthole}", Guess("Test", a, moving), "a stationary marker is no hint");
+
+        var mouth = Body(new Vector3(0, 3, 0), Upright);
+        for (var i = 0; i < 3; i++)
+            mouth.Clip.Marks[i][(int)Mark.Mouth] = default;
+        Same("", Guess("Test", a, mouth), "an intermittent reach needs corroboration");
+        Same($"0>1:{Mouth}", Guess("Blowjob", a, mouth), "a named oral loop with sustained but intermittent contact");
+        mouth.Clip.Marks[2][(int)Mark.Mouth] = Vector3.UnitY;
+        Same("", Guess("Blowjob", a, mouth), "a brief pass by the face isn't enough");
+
+        var brief = Body(new Vector3(0, 3, 0), Upright);
+        void Stroke(float distance)
+        {
+            for (var i = 0; i < brief.Clip.Marks.Length; i++)
+            {
+                var point = i < 3 ? default : -Vector3.UnitZ * distance;
+                brief.Clip.Marks[i][(int)Mark.Butthole] = point;
+                brief.Clip.Marks[i][(int)Mark.ButtholeOut] = point + Vector3.UnitZ * .1f;
+            }
+        }
+        Stroke(.5f);
+        Same("", Guess("Test", a, brief), "contact during a pass between otherwise distant bodies");
+        Stroke(.15f);
+        Same($"0>1:{Butthole}", Guess("Test", a, brief), "the stroke repeatedly reaches the opening and faces into it");
+        Same("", Guess("Vaginal", a, brief), "a different explicit spot is not inferred");
+        Same("", Guess("Hug", a, brief), "no intermittent inference for a hug");
+        foreach (var frame in brief.Clip.Marks)
+            frame[(int)Mark.ButtholeOut] = frame[(int)Mark.Butthole] - Vector3.UnitZ * .1f;
+        Same("", Guess("Test", a, brief), "reaching from the wrong direction");
     }
 
     public static void ByHand()

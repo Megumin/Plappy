@@ -412,6 +412,24 @@ internal static class LibraryScenarios
             again.RemoveCategory(category.Id);
             Same(0, again.Note("Hug|a")!.Categories.Count, "a removed category leaves its animations");
 
+            const string old = "Pack|emote/s_pose01|emote/s_pose02";
+            var split = new PairAnimation
+            {
+                Id = old + "|Big Size Difference (Default)", Name = "Large", Paired = true,
+                Roles = [new AnimRole { Mod = "Pack", Key = "emote/s_pose01" }, new AnimRole { Mod = "Pack", Key = "emote/s_pose02" }],
+            };
+            again.Edit(old, note => note.Favourite = true);
+            again.SetFound([split]);
+            Same(old, again.View(LibraryView.Favourites, null, "").Single().Id, "a favourite follows the default after a size split");
+            Check(split.Id != old, "the original scan stays intact");
+            var ambiguous = split.Clone();
+            ambiguous.Id = old + "|Small Size Difference (Default)";
+            again.SetFound([split, ambiguous]);
+            Check(again.Find(old) == null, "two default choices are ambiguous");
+            again.Edit(split.Id, note => note.Favourite = true);
+            again.SetFound([split]);
+            Same(split.Id, again.View(LibraryView.Favourites, null, "").Single().Id, "the new id already has its own note");
+
             File.WriteAllText(path, "{ not json");
             var broken = new LibraryStore(path);
             broken.Load();

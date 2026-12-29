@@ -23,6 +23,11 @@ internal sealed class AnimRole
     /// <summary>Whose clip it plays, in a mod with one for men and another for women on the same timeline; null for whichever fits.</summary>
     public bool? Female { get; set; }
 
+    /// <summary>Game paths for this side when a mod puts the partners on paths that don't match the clips' own bodies.</summary>
+    public List<string> ClipRaces { get; set; } = [];
+
+    public bool Accepts(string code) => (ClipRaces.Count == 0 || ClipRaces.Contains(code)) && (Female == null || Race.Of(code)?.Female == Female);
+
     public Dictionary<string, List<string>> Options { get; set; } = [];
 
     /// <summary>Metres to the left, up and forward of the first role's spot, and degrees turned from it.</summary>
@@ -41,7 +46,7 @@ internal sealed class AnimRole
     {
         Name = Name, Mod = Mod, Key = Key, Left = Left, Up = Up, Forward = Forward, Turn = Turn, FacingByHand = FacingByHand, Lead = Lead,
         Options = Options.ToDictionary(pair => pair.Key, pair => pair.Value.ToList()),
-        Variants = [.. Variants], KeyByHand = KeyByHand, Female = Female,
+        Variants = [.. Variants], KeyByHand = KeyByHand, Female = Female, ClipRaces = [.. ClipRaces],
     };
 
     /// <summary>The timelines to choose from for whoever plays it, <see cref="Key"/> first.</summary>
