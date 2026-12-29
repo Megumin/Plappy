@@ -49,6 +49,8 @@ internal sealed class SlappyLink : IDisposable
     private readonly ICallGateSubscriber<List<(int, int, int, bool)>> live;
     private readonly ICallGateSubscriber<int, int, bool, bool> end;
     private readonly ICallGateSubscriber<int> heart;
+    private readonly ICallGateSubscriber<float, float, object> splash;
+    private (float Cum, float Squirt) pulse;
     private readonly ICallGateSubscriber<int, bool> press;
     private readonly ICallGateSubscriber<bool> groupClimax;
     private readonly ICallGateSubscriber<int, bool> climax, cleanUp, pushOut;
@@ -86,6 +88,9 @@ internal sealed class SlappyLink : IDisposable
         guests = pi.GetIpcSubscriber<int[], object>("GrabbySlappy.Actors.Guests");
         received = pi.GetIpcSubscriber<string, int, string, string, long, object>("GrabbySlappy.Anim.Received");
         received.Subscribe(OnReceived);
+        // Optional. A Slappy without this event still has the same buttons.
+        splash = pi.GetIpcSubscriber<float, float, object>("GrabbySlappy.Heart.Splash");
+        splash.Subscribe(OnSplash);
     }
 
     /// <summary>Whether a Slappy that Plappy works with was loaded at the last <see cref="Tick"/>.</summary>
@@ -246,6 +251,15 @@ internal sealed class SlappyLink : IDisposable
     /// <summary>Which of the heart's buttons can be pressed outside GPose, one bit each. Slappy only works it out while it is asked for.</summary>
     public int HeartState() => Call(heart.InvokeFunc, 0);
 
+    private void OnSplash(float cum, float squirt) => pulse = (Math.Max(cum, pulse.Cum), Math.Max(squirt, pulse.Squirt));
+
+    public (float Cum, float Squirt) TakeSplash()
+    {
+        var result = pulse;
+        pulse = default;
+        return result;
+    }
+
     public bool PressHeart(int button) => Call(() => press.InvokeFunc(button), false);
 
     /// <summary>In GPose, everyone in a DPS comes together.</summary>
@@ -286,6 +300,7 @@ internal sealed class SlappyLink : IDisposable
     public void Dispose()
     {
         Partners([]);
+        splash.Unsubscribe(OnSplash);
         received.Unsubscribe(OnReceived);
     }
 }

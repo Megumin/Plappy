@@ -24,6 +24,14 @@ internal sealed class SlappyLink
     public List<string> Asked { get; } = [];
     public float Pace { get; set; } = 1;
     public int Heart { get; set; }
+    public (float Cum, float Squirt) Splash { get; set; }
+
+    public (float Cum, float Squirt) TakeSplash()
+    {
+        var pulse = Splash;
+        Splash = default;
+        return pulse;
+    }
     public int Reads { get; private set; }
     /// <summary>What a start answers.</summary>
     public string? Answer { get; set; }

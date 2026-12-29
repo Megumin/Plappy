@@ -55,6 +55,11 @@ internal sealed class SlappyPanel(Director director, SlappyLink slappy, Func<lon
 
     private long Now => clock?.Invoke() ?? Environment.TickCount64;
 
+    public bool CanSplash => slappy.Loaded && director.Started && !director.Aside;
+
+    /// <summary>Consume even when hidden so an old pulse can't follow us into the next animation.</summary>
+    public (float Cum, float Squirt) TakeSplash() => slappy.TakeSplash();
+
     /// <summary>
     /// Every frame while the state is shown, before it is read; Slappy is asked a few times a second. After a few seconds without, the first
     /// answer has no <see cref="Hearts"/> yet.

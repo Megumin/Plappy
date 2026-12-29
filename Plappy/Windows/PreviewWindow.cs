@@ -87,6 +87,7 @@ internal sealed class PreviewWindow : ToolWindow
         Scene = scene;
         (Panel.View.Open[0], Panel.View.Open[1], Panel.View.Open[2]) = (scene is "move" or "open" or "problem", scene.StartsWith("slappy") || scene is "open" or "problem", scene is "playlist" or "playlist-loop");
         Fill(scene == "problem");
+        Panel.View.Drops.Clear();
         FillSlappy(scene);
         FillQueue(scene);
         Playing = scene != "widgets";
@@ -153,6 +154,11 @@ internal sealed class PreviewWindow : ToolWindow
         }
         state.BySlappy = state.SpeedProblem == null && state.Slappy.Available && running.Exists(dps => dps.Mine);
         state.MinSpeed = state.BySlappy ? 0 : Director.MinSpeed;
+        // Sample both looks without pressing a real heart or changing anyone's stats.
+        if (did.Heart?.Button is 0 or 1)
+            Panel.View.Drops.Receive(0, true, did.Heart.Value.Button == 0 ? (1, 0) : (0, 1));
+        else if (did.Heart?.Button == 2)
+            Panel.View.Drops.Clear();
         rests = did.Heart?.Button == 0 ? 15 : Math.Max(0, rests - ImGui.GetIO().DeltaTime);
         state.Slappy.Hearts = running.Count == 0 ? 0 : rests > 0 ? 14 : 15;
     }

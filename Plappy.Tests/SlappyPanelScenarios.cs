@@ -1,4 +1,5 @@
 using Plappy.Game;
+using Plappy.Windows.Fancy;
 using static Plappy.Tests.Support;
 
 namespace Plappy.Tests;
@@ -64,8 +65,51 @@ internal static class SlappyPanelScenarios
         Check(panel.Press(2, 14, 12) && slappy.Asked is ["heart 2"], "and pressed there, for whomever it goes on");
         slappy.Idle.Add("heart 0");
         Check(!panel.Press(0, 0, 12), "nothing done is told");
+        Splashes(director, slappy, panel);
         panel.SetSpeed(2.5f);
         Check(slappy.Pace == 2.5f && panel.Speed == 2.5f, "the speed shows at once");
+    }
+
+    private static void Splashes(Director director, SlappyLink slappy, SlappyPanel panel)
+    {
+        var drops = new PanelDrops();
+        void Frame(bool open = true) => drops.Receive(director.Run, open && panel.CanSplash, panel.TakeSplash());
+        Frame();
+        Check(drops.Active.IsEmpty, "no splash from a refused press or an older Slappy");
+        slappy.Splash = (1, .9f);
+        Frame();
+        Frame();
+        Check(drops.Active is [{ Clear: false, Since: < 0 }, { Clear: true, Since: < 0 }], "each kind lands once");
+        drops.Step(.6f);
+        Check(drops.Active is [{ Spread: > 0, Flow: 0 }, { Spread: > 0, Flow: 0 }], "pool before spilling");
+        drops.Step(.65f);
+        Check(drops.Active[0].Flow > 0 && drops.Active[1].Flow > drops.Active[0].Flow, "clear runs down faster");
+        drops.Step(.8f);
+        Check(drops.Active is [{ Clear: false }], "white lasts longer");
+        drops.Step(1);
+        Check(drops.Active.IsEmpty, "all gone");
+        for (var i = 0; i < 30; i++)
+            drops.Receive(director.Run, true, (1, 1));
+        Check(drops.Active.Length == 10, "even simultaneous repeats stay bounded");
+        slappy.Splash = (1, 0);
+        Frame(false);
+        Frame();
+        Check(drops.Active.IsEmpty, "no backlog while hidden");
+        slappy.Splash = (1, 0);
+        director.Aside = true;
+        Frame();
+        director.Aside = false;
+        Frame();
+        Check(drops.Active.IsEmpty, "no spill from outside GPose");
+        slappy.Splash = (1, 0);
+        slappy.Loaded = false;
+        Frame();
+        slappy.Loaded = true;
+        Frame();
+        Check(drops.Active.IsEmpty, "no spill on reconnect");
+        drops.Receive(director.Run, true, (.6f, 0));
+        drops.Receive(director.Run + 1, true, default);
+        Check(drops.Active.IsEmpty, "another animation starts clean");
     }
 
     public static void Posed()

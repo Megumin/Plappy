@@ -42,6 +42,8 @@ internal sealed class PlayingView
     /// <summary>Whether Slappy's section is open, and its state has to be filled in.</summary>
     public bool ShowsSlappy => Open[Slappy];
 
+    public PanelDrops Drops { get; } = new();
+
     /// <summary>In all of the window. The cursor is below the last line afterwards, however high the window is.</summary>
     public void Draw(PlayingState state, ref PlayingActions did, Curtain curtain)
     {
@@ -87,6 +89,7 @@ internal sealed class PlayingView
         // The way the lines come up mustn't bring a scrollbar.
         ImGuiP.GetCurrentWindow().DC.CursorMaxPos.Y = ImGui.GetCursorScreenPos().Y - ImGui.GetStyle().ItemSpacing.Y;
         pops.Draw(draw, min, max);
+        DropPaint.Draw(draw, Drops, min, max, scale);
     }
 
     private void Begin(int line, Curtain curtain)

@@ -96,6 +96,7 @@ internal sealed class PlayingControl
         State.Plays = Plays;
         if (Plays)
             Fill();
+        Panel.View.Drops.Receive(director.Run, Plays && Panel.IsOpen && slappy.CanSplash, slappy.TakeSplash());
         if (Plays && Panel.IsOpen && Panel.View.ShowsSlappy)
             FillSlappy();
     }
@@ -132,7 +133,11 @@ internal sealed class PlayingControl
         if (did.Dps is var (giver, receiver, spot))
             (State.Slappy.Refused, refused) = (slappy.Toggle(giver, receiver, spot), Environment.TickCount64);
         if (did.Heart is var (button, gives, receives))
-            slappy.Press(button, gives, receives);
+        {
+            var pressed = slappy.Press(button, gives, receives);
+            if (pressed && button == 2)
+                Panel.View.Drops.Clear();
+        }
         if (did.Held && !spent)
             Move(did);
     }
