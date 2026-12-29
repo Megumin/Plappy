@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>Plappy</title>
+  <desc>Two dancers join hands to form a heart around a play button.</desc>
+  <defs>
+    <!-- From soft violet to Plappy's LinkUi accent. -->
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="8" y1="8" x2="504" y2="504">
+      <stop offset="0" stop-color="#D4BAFF"/>
+      <stop offset="1" stop-color="#ED739E"/>
+    </linearGradient>
+    <g id="partner">
+      <circle cx="162" cy="108" r="44"/>
+      <path d="M69 143 C111 175 145 164 180 170 Q226 177 256 211
+               C271 228 253 245 237 233 C195 201 147 216 147 263
+               C147 321 204 387 242 422 C253 432 244 441 232 435
+               C139 385 70 284 92 206 Q59 183 52 149 C50 137 57 133 69 143Z"/>
+    </g>
+  </defs>
+  <rect x="8" y="8" width="496" height="496" rx="100" fill="url(#bg)"/>
+  <g fill="#141925">
+    <use href="#partner"/>
+    <use href="#partner" transform="translate(512 0) scale(-1 1)"/>
+    <path d="M219 264 Q219 247 234 256 L308 300 Q322 308 308 316 L234 360 Q219 369 219 352Z"/>
+  </g>
+</svg>

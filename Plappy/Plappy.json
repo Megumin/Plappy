@@ -5,6 +5,7 @@
     "Description": "Finds the partner animations in your Penumbra mods, shows them with previews, favourites and categories, and plays one on you and your partners: lined up and in time.",
     "InternalName": "Plappy",
     "ApplicableVersion": "any",
+    "IconUrl": "https://raw.githubusercontent.com/link-0402/Plappy/main/Plappy/images/icon.png",
     "Tags": [
         "animation",
         "emote",

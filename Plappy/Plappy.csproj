@@ -15,6 +15,8 @@
         <ProjectReference Include="..\LinkUi\LinkUi\LinkUi.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <!-- Dalamud looks for a dev plugin's icon next to the DLL. Rendered from icon.svg. -->
+        <None Include="images\icon.png" CopyToOutputDirectory="PreserveNewest" />
         <!-- Made by tools/make_silent_scd.py. -->
         <EmbeddedResource Include="Resources\silent.scd" LogicalName="silent.scd" />
     </ItemGroup>
