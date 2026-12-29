@@ -970,8 +970,10 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             player.StartOver();
         }
         var key = OwnKey(you);
-        if (!ownFailed && you.Detour == null && AnimPaths.PoseOf(key).Posture == Posture.Emote && !Wanted(you))
-            ownFailed = !own!.Step(player.At(0), key, now);
+        // Give the retry the same time as the first request before Stage.Play forces the timeline.
+        if (!ownFailed && you.Detour == null && AnimPaths.PoseOf(key).Posture == Posture.Emote &&
+            !player.Holds(you.Index) && own!.Ask(key, Wanted(you), now))
+            you.OffSince = now;
         on.Play(elapsed, pace.Rate, now, kind == Kind.GPose);
         WatchLoop(on);
         var placed = Position(on, now);

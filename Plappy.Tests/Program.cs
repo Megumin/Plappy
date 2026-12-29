@@ -107,6 +107,7 @@ Support.Run(TimelineScenarios.OnTheClip);
 Support.Run(TimelineScenarios.PropTimes);
 Support.Run(TimelineScenarios.PropSpeeds);
 Support.Run(TimelineScenarios.PropLate);
+Support.Run(TimelineScenarios.RealEmote);
 Support.Run(TimelineScenarios.OnceMore);
 Support.Run(OnceScenarios.Rounds);
 Support.Run(OnceScenarios.TwoLengths);

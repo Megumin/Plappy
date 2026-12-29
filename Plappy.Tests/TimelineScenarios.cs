@@ -139,6 +139,22 @@ internal static class TimelineScenarios
         Check(!prop.Due(true, wait * 30) && !prop.Due(false, wait * 31 - 1) && !prop.Due(true, wait * 31) && prop.Due(true, wait * 32), "the moment counts from when it stood last");
     }
 
+    public static void RealEmote()
+    {
+        const long wait = OnceRound.OwnTime;
+        var dance = new EmoteStart();
+        Check(dance.Due(true, false, 0), "ask for the dance at the start");
+        Check(!dance.Due(true, false, wait), "let the real emote arrive");
+        Check(dance.Due(true, false, wait + 1), "retry a missing dance before forcing it under AnimLock");
+        Check(!dance.Due(true, false, 3 * wait), "fall back if both attempts failed");
+        var arrived = new EmoteStart();
+        Check(arrived.Due(true, false, 0) && !arrived.Due(true, true, 50) && !arrived.Due(true, false, 2 * wait), "a lead-in counts even across a redraw");
+        var playing = new EmoteStart();
+        Check(!playing.Due(true, true, 0) && !playing.Due(true, false, wait + 1), "leave an existing dance alone");
+        var once = new EmoteStart();
+        Check(once.Due(false, false, 0) && !once.Due(false, false, wait + 1), "never restart a one-shot");
+    }
+
     /// <summary>An emote that plays once and stays on at its end, from one round to the next.</summary>
     public static void OnceMore()
     {

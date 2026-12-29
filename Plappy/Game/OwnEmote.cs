@@ -3,6 +3,7 @@ using FFXIVClientStructs.FFXIV.Client.Game.Control;
 using FFXIVClientStructs.FFXIV.Client.Game.UI;
 using FFXIVClientStructs.FFXIV.Client.UI.Agent;
 using Plappy.Library;
+using Plappy.Sync;
 
 namespace Plappy.Game;
 
@@ -22,10 +23,23 @@ internal sealed unsafe class OwnEmote(EmoteBook book)
     private long next;
     private int steps;
 
-    public void Reset() => (next, steps) = (0, 0);
+    private readonly EmoteStart start = new();
+
+    /// <summary>Whether the game was just asked for this emote and needs time to start it.</summary>
+    public bool Ask(string key, bool showing, long now)
+    {
+        if (!start.Due(book.Timeline(key) is { Loops: true }, showing, now))
+            return false;
+        var agent = AgentEmote.Instance();
+        var emote = book.EmoteOf(key);
+        if (agent == null || emote == 0 || !agent->CanUseEmote(emote))
+            return false;
+        agent->ExecuteEmote(emote, null, false, false);
+        return true;
+    }
 
     /// <summary>
-    /// The next step towards <paramref name="key"/> when one is due. False once there is no way there: an emote you don't have, a chair you
+    /// The next step towards pose <paramref name="key"/> when one is due. False once there is no way there: a chair you
     /// don't sit on, or a pose that never came up.
     /// </summary>
     public bool Step(Character* you, string key, long now)
@@ -37,24 +51,12 @@ internal sealed unsafe class OwnEmote(EmoteBook book)
             return false;
         next = now + StepTime;
         var (posture, number) = AnimPaths.PoseOf(key);
-        ushort emote;
-        if (posture == Posture.Emote)
-        {
-            // Once: an emote asked for twice would start over.
-            if (steps > 1)
-                return steps <= 3;
-            emote = book.EmoteOf(key);
-        }
-        else
-        {
-            // The mode changes at once, and the pose can be changed while the character still sits down.
-            if (Current(you) == posture)
-                return Change(agent, you, key, number);
-            emote = posture == Posture.Ground ? GroundSit : (ushort)0;
-        }
-        if (emote == 0 || !agent->CanUseEmote(emote))
+        // The mode changes at once, and the pose can be changed while the character still sits down.
+        if (Current(you) == posture)
+            return Change(agent, you, key, number);
+        if (posture != Posture.Ground || !agent->CanUseEmote(GroundSit))
             return false;
-        agent->ExecuteEmote(emote, null, false, false);
+        agent->ExecuteEmote(GroundSit, null, false, false);
         return true;
     }
 
