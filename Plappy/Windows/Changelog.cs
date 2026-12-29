@@ -13,6 +13,20 @@ internal static class Changelog
 {
     public static IReadOnlyList<ChangelogRelease> Releases { get; } =
     [
+        new("1.1.2",
+        [
+            Highlight("Move your partners during a shared animation: under Move, pick yourself, a partner by name, or All. Whoever started it and each partner you move need this version. To keep partners from moving you, turn off Line up with Simple Heels in the settings."),
+            Highlight("Chair animations use a real chair: stand near a seat, and everyone in a chair role sits down on it. The others line up with whoever started the animation. Without a seat nearby, it plays on the ground as before."),
+            Highlight("Many more partner animations are found, above all in big compilation packs and in mods that put both roles into their options. Fewer solo poses are listed as partner ones."),
+            Highlight("Better automatic picks: who faces which way, and who gives, who receives and where for a DPS. Standing hugs and kisses that would overlap are moved apart. What you set under Edit roles stays."),
+            Entry("New setting: Show Move for loops outside Plappy. A small overlay lets you move and turn yourself with Simple Heels when you start a looping emote, sit or lie down without Plappy. It is off at first."),
+            Entry("The sensitivity slider for moving now starts at 30 % and goes up to 100 %."),
+            Entry("Droplets land on the control panel when someone in the animation climaxes. This needs a coming update of Slappy & Grabby."),
+            Entry("Plappy has an icon."),
+            Entry("Fixed: Partners could be out of step after a climax from Slappy & Grabby."),
+            Entry("Fixed: Moving could stay blocked when the game missed the emote at the start of an animation."),
+            Entry("Fixed: With mods that come in versions for different body sizes, the two roles could play different versions."),
+        ]),
         new("1.1.1",
         [
             Highlight("Hotfix for consent in GPose."),
