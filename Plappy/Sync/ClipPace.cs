@@ -1,9 +1,8 @@
 namespace Plappy.Sync;
 
 /// <summary>
-/// Whether a clip goes by the shared clock now. At a speed that isn't Plappy's, someone else plays it (Slappy's DPS speed or its climax), and it
-/// is left alone; afterwards it goes on from where it is, as far from the clock as it got. Whoever comes after goes by that one's clock, with
-/// their own lead: Slappy's climax holds everyone at the same time of the clip. No game access: the offline tests compile this file.
+/// Whether a clip goes by the shared clock now. Slappy can take over speed and hold everyone at the same clip time. When they move again
+/// the first clip goes on from where it is and the others follow with their own leads. No game access: the offline tests compile this file.
 /// </summary>
 /// <param name="speeds">What Plappy wrote on the clip before, when that is known.</param>
 internal sealed class ClipPace(WrittenSpeeds? speeds = null)
@@ -18,6 +17,8 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
     // The controls of the last look, which are only ever compared, and the frame it was in.
     private HashSet<nint> there = [];
     private uint looked;
+    private bool heldBySlappy;
+    private uint? leadingFrame;
 
     /// <summary>The speeds Plappy wrote on it, which are its own wherever they come from.</summary>
     public WrittenSpeeds Written { get; } = speeds ?? new WrittenSpeeds();
@@ -46,13 +47,28 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
     /// hold, the clip would go on from there, behind the clock, and an emote that plays once would be over again as soon as it begins.
     /// </summary>
     /// <param name="frame">The game's count of frames: a control may get the address of one from before a redraw, when nobody looked.</param>
-    public float? Next(uint frame, IReadOnlyList<(nint Control, float Time, float Speed)> playing, double elapsed, float lead, float duration, bool loops, ClipPace? clock = null, float rate = 1, bool theirs = false)
+    /// <param name="group">The clips in this animation, including any that Slappy still paces after a hold.</param>
+    public float? Next(uint frame, IReadOnlyList<(nint Control, float Time, float Speed)> playing, double elapsed, float lead, float duration,
+        bool loops, ClipPace? clock = null, float rate = 1, bool theirs = false, IEnumerable<ClipPace>? group = null)
     {
         if (frame != looked + 1)
             there.Clear();
         List<(float, float)> shown = [.. playing.Select(one => (one.Speed == 0 && !there.Contains(one.Control) ? 0 : one.Time, one.Speed))];
         (there, looked) = ([.. playing.Select(one => one.Control)], frame);
-        return Next(shown, elapsed, lead, duration, loops, clock, rate, theirs);
+        var target = Next(shown, elapsed, lead, duration, loops, clock, rate, theirs);
+        // Slappy stops writing time before it gives up speed. With DPS speed set it may keep speed for the rest of the animation.
+        // Only clips coming out of its hold share this clock. Never follow a frame from before a redraw or move a held control.
+        heldBySlappy = theirs && (heldBySlappy || Frozen);
+        if (!heldBySlappy || Frozen || target != null || playing.Count == 0 || playing.Any(one => one.Speed <= 0))
+            return target;
+        var first = group?.FirstOrDefault(other => other.leadingFrame == frame);
+        if (first == null)
+        {
+            leadingFrame = frame;
+            return null;
+        }
+        ahead = first.ahead;
+        return Phase.Target(elapsed + ahead, lead, duration, loops);
     }
 
     /// <summary>
@@ -91,6 +107,7 @@ internal sealed class ClipPace(WrittenSpeeds? speeds = null)
         var target = Phase.Target(elapsed + ahead, lead, duration, loops);
         if (joining)
         {
+            (Paced, Frozen) = (others != null, false);
             if (others == null)
                 Write();
             return target;

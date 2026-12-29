@@ -498,7 +498,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
 
     /// <summary>
     /// Moves the clips of <paramref name="file"/> on the actor to where they should be <paramref name="elapsed"/> seconds into the animation,
-    /// when they are off by more than anyone sees, and has them go at its <paramref name="rate"/>, unless someone else sets their speed
+    /// when they drift. Slappy can keep setting their speed after a hold while Plappy restores their relative timing
     /// (<see cref="ClipPace"/>). Whether one of them was there. A clip is known by its length. <paramref name="clock"/>: an actor with a pace of
     /// its own (<see cref="OwnPace"/>), whose clock they go by once their speed is their own again; -1 for none.
     /// <para>
@@ -528,7 +528,7 @@ internal sealed unsafe class ActorPlayer(IObjectTable objects, SlappyLink slappy
                     continue;
                 ours.Add(pointer);
             }
-            var next = pace.Next(Framework.Instance()->FrameCounter, shown, elapsed, lead, same.Key, loops, Clock(clock), rate, theirs);
+            var next = pace.Next(Framework.Instance()->FrameCounter, shown, elapsed, lead, same.Key, loops, Clock(clock), rate, theirs, paces.Values);
             if (pace.Speed is { } speed)
                 foreach (var pointer in ours)
                     ((hkaDefaultAnimationControl*)pointer)->PlaybackSpeed = speed;

@@ -438,6 +438,41 @@ internal static class SpeedScenarios
         foreach (var change in new[] { 100, 180, 181, 220, 260, 290, 319, 320, 321 })
             PlayTold($"a climax with 0.5 to 0.8 at frame {change}", (change, .5f, Ramp), (380, .8f, Ramp));
         PlayTold("a climax at one speed", (380, 1.5f, Ramp));
+
+        // Slappy holds both at the same time, then writes speed alone. With a custom DPS speed, Paced never goes false.
+        foreach (var lead in new[] { 0f, .5f, -.5f })
+        {
+            ClipPace[] group = [new(), new(), new()];
+            float? Step(int role, uint frame, float time, float speed, bool theirs = true, ClipPace? clock = null) =>
+                group[role].Next(frame, [(role + 1, time, speed)], frame / 60.0, role == 1 ? lead : 0, 4, true, clock, 1, theirs, group);
+
+            foreach (var i in new[] { 0, 1 })
+            {
+                Check(Step(i, 1, 2, 1.5f) == null, "DPS speed alone leaves the clip alone");
+                Check(Step(i, 2, 3.8f, 0) == null && group[i].Frozen, "Slappy has the frame");
+                Check(Step(i, 3, 3.85f, 0) == null, "Slappy can move both to the same time");
+            }
+            Check(Step(0, 4, 3.9f, .75f) == null, "the first keeps playing from where Slappy left it");
+            Check(Step(2, 4, 1, 1.5f) == null, "a third clip at DPS speed outside the hold stays independent");
+            var expected = Phase.Target(3.9, lead, 4, true);
+            Near(expected, Step(1, 4, lead == 0 ? 3.5f : 3.9f, .75f) ?? -1, 1e-5f, "the other recovers its lead across the loop");
+            Check(group.Take(2).All(one => one is { Paced: true, Frozen: false, Speed: null }), "Slappy still sets both speeds");
+
+            // Another hold, one comes back a frame later. A stale clock must never move either clip.
+            Check(Step(0, 5, 1, 0) == null && Step(1, 5, 1, 0) == null, "the next hold is untouched");
+            Check(Step(1, 6, 1.1f, 1.5f) == null && Step(0, 6, 1.1f, 0) == null, "one is still held");
+            Check(Step(1, 7, 1.2f, 1.5f) == null, "the other can lead this time");
+            Near(1.2f - lead, Step(0, 7, 1.1f, 1.5f) ?? -1, 1e-5f, "follows this frame with the other role first");
+            Near(1.3f, Step(1, 8, 1.3f, 1, false) ?? -1, 1e-5f, "no jump when Slappy gives up speed");
+            Near(1.3f - lead, Step(0, 8, 1, 1, false, group[1]) ?? -1, 1e-5f, "still in step on Plappy's clock");
+            Check(Step(0, 9, 2, 1.5f) == null && Step(1, 9, 2, 1.5f) == null, "a later DPS has no hold to recover from");
+
+            group[1].Join(group[0]);
+            Check(Step(1, 10, 2, 0) == null && group[1].Frozen, "a redraw waits for the hold to end");
+            Step(0, 11, 2.2f, .75f);
+            Near(2.2f + lead, Step(1, 11, 0, .75f) ?? -1, 1e-5f, "rejoins after the hold");
+            Check(group[1] is { Frozen: false, Paced: true, Joins: false, Speed: null }, "moving again at Slappy's speed");
+        }
     }
 
     public static void Packets()
