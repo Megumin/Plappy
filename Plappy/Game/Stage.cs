@@ -85,20 +85,19 @@ internal sealed class Participant
     /// The chair's part of DrawOffset, in the actor's facing. Simple Heels adds its own part inside SetDrawOffset.
     /// As in Instant Edit, measure that with a zero base once and restore the game's base in the same frame.
     /// </summary>
-    public unsafe void NoteSeat(Character* character)
+    public unsafe void NoteSeat(Character* character) => seat = MeasureSeat(character, seat);
+
+    public static unsafe Vector3? MeasureSeat(Character* character, Vector3? known)
     {
         if (character == null || OwnEmote.Current(character) != Posture.Chair)
-        {
-            seat = null;
-            return;
-        }
+            return null;
         Vector3 drawn = character->GameObject.DrawOffset;
-        if (seat != null || drawn == default || character->GameObject.DrawObject == null)
-            return;
+        if (known != null || drawn == default || character->GameObject.DrawObject == null)
+            return known;
         character->GameObject.SetDrawOffset(0, 0, 0);
         var offset = drawn - (Vector3)character->GameObject.DrawOffset;
         character->GameObject.SetDrawOffset(offset.X, offset.Y, offset.Z);
-        seat = offset;
+        return offset;
     }
 
     public unsafe Vector3 Origin(Character* character, float yaw) => ChairSit.Origin(character->GameObject.Position, SeatOffset, yaw);

@@ -291,17 +291,9 @@ internal sealed class PlayingView
             return;
         }
 
-        var (pad, lever, icon) = (MathF.Round(Pad * scale), MathF.Round(28 * scale), MathF.Round(30 * scale));
+        var (pad, icon) = (MathF.Round(Pad * scale), MathF.Round(30 * scale));
         var at = ImGui.GetCursorScreenPos();
-        var gap = MathF.Floor((right - at.X - 2 * pad - lever - icon) / 3);
-        did.Held = JogPad.Draw("##pad", pad, out did.Push);
-        Tip("Drag to move across the ground, as the camera sees it: the further, the faster. Shift is slower.");
-        ImGui.SetCursorScreenPos(at + new Vector2(pad + gap, 0));
-        did.Held |= Lever.Draw("##lever", new Vector2(lever, pad), out did.Lift);
-        Tip("Drag to lift or lower. Shift is slower.");
-        ImGui.SetCursorScreenPos(at + new Vector2(pad + lever + 2 * gap, 0));
-        did.Held |= Dial.Draw("##dial", pad, state.Facing, out did.Turn);
-        Tip("Drag round to turn. Up is away from the camera.");
+        DrawPad(pad, icon, state.Facing, ref did);
 
         // What becomes of the place, and the handles: together as high as the pad.
         var (count, between) = (PlaceButtons.Icons(state.Places) + 1, 3 * scale);
@@ -318,7 +310,22 @@ internal sealed class PlayingView
         Ui.Tooltip("Handles in the world: arrows and a ring on whoever is picked here, to drag with the mouse.");
         ImGui.SetCursorScreenPos(at);
         ImGui.Dummy(new Vector2(1, pad));
-        DrawSensitivity(state, ref did);
+        DrawSensitivity(state.Sensitivity, ref did);
+    }
+
+    public static void DrawPad(float pad, float icon, float facing, ref PlayingActions did)
+    {
+        var lever = MathF.Round(28 * Theme.Current.Metrics.Scale);
+        var at = ImGui.GetCursorScreenPos();
+        var gap = MathF.Floor((ImGui.GetContentRegionAvail().X - 2 * pad - lever - icon) / 3);
+        did.Held = JogPad.Draw("##pad", pad, out did.Push);
+        Tip("Drag to move across the ground as the camera sees it. Drag farther to move faster. Shift is slower.");
+        ImGui.SetCursorScreenPos(at + new Vector2(pad + gap, 0));
+        did.Held |= Lever.Draw("##lever", new Vector2(lever, pad), out did.Lift);
+        Tip("Drag to lift or lower. Shift is slower.");
+        ImGui.SetCursorScreenPos(at + new Vector2(pad + lever + 2 * gap, 0));
+        did.Held |= Dial.Draw("##dial", pad, facing, out did.Turn);
+        Tip("Drag round to turn. Up is away from the camera.");
 
         static void Tip(string text)
         {
@@ -328,13 +335,12 @@ internal sealed class PlayingView
     }
 
     /// <summary>Under the pad, the lever and the dial: how far they go.</summary>
-    private static void DrawSensitivity(PlayingState state, ref PlayingActions did)
+    public static void DrawSensitivity(float value, ref PlayingActions did)
     {
         var start = ImGui.GetCursorScreenPos();
         var available = ImGui.GetContentRegionAvail().X;
         var widest = ImGui.CalcTextSize(FancySlider.Percent(Configuration.MaxMoveSensitivity)).X;
         ImGui.SetNextItemWidth(available - widest - 6 * Theme.Current.Metrics.Scale);
-        var value = state.Sensitivity;
         if (FancySlider.Draw("##sensitivity", ref value, Configuration.MinMoveSensitivity, Configuration.MaxMoveSensitivity,
                 small: true, reset: Configuration.DefaultMoveSensitivity))
             did.Sensitivity = value;

@@ -31,6 +31,21 @@ internal sealed unsafe partial class Director
 
     private bool Joined => session is { Host: false } && stage != null;
 
+    public MoveLoop LocalLoop { get; } = new();
+    private Vector3? localSeat;
+
+    /// <summary>Watch even with the UI hidden. The game's own loop survives a missing draw object during a redraw.</summary>
+    public void ObserveMoveLoop()
+    {
+        var (mode, param, pose) = player.Loop(0);
+        var seated = mode == CharacterModes.InPositionLoop;
+        if (LocalLoop.Observe(seated || mode == CharacterModes.EmoteLoop ? (seated, param, pose) : null,
+                Active && YouPlay && stage?.You?.Detour == null))
+            localSeat = null;
+    }
+
+    public bool CanMoveSelf => !client.IsGPosing && objects.LocalPlayer != null && OwnMoveProblem == null;
+
     /// <summary>Why nobody can be moved now, or null.</summary>
     public string? MoveProblem => Grouped || SharedMovement ? null : client.IsGPosing ? "Play an animation in GPose first. Then everyone in it can be moved here." : OwnMoveProblem;
 
@@ -149,7 +164,9 @@ internal sealed unsafe partial class Director
         if (OwnMoveProblem != null || client.IsGPosing)
             return;
         var you = player.At(0);
-        Vector3 stands = stage?.You?.Origin(you, yaw) ?? (Vector3)you->GameObject.Position;
+        if (stage?.You == null)
+            localSeat = Participant.MeasureSeat(you, localSeat);
+        Vector3 stands = stage?.You?.Origin(you, yaw) ?? ChairSit.Origin(you->GameObject.Position, localSeat ?? default, yaw);
         var from = Joined && Host(out _) is { } host ? host : stands;
         if (Vector3.Distance(at, from) is > LineUp.Reach and var far)
             at = from + (at - from) * LineUp.Reach / far;

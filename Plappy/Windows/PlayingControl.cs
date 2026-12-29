@@ -128,10 +128,7 @@ internal sealed class PlayingControl
         if (did.Handles)
             position.Toggle();
         position.Do(did.Place);
-        if (did.Sensitivity is { } sensitivity)
-            config.MoveSensitivity = sensitivity;
-        if (did.SensitivitySet)
-            save();
+        SetSensitivity(did);
         if (did.Dps is var (giver, receiver, spot))
             (State.Slappy.Refused, refused) = (slappy.Toggle(giver, receiver, spot), Environment.TickCount64);
         if (did.Heart is var (button, gives, receives))
@@ -196,36 +193,53 @@ internal sealed class PlayingControl
             if (State.BySlappy)
                 (State.MinSpeed, State.MaxSpeed, State.SpeedProblem, State.SpeedNote) = (0, Math.Min(Director.MaxSpeed, SlappyPanel.Fastest * director.Speed), null, null);
         }
-        if ((held is { } now ? now.Yaw : director.DrawnFor(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
-        {
-            var looks = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
-            State.Facing = MathF.Atan2(Vector3.Dot(looks, right), Vector3.Dot(looks, away));
-        }
+        if ((held is { } now ? now.Yaw : director.DrawnFor(State.Who)?.Yaw) is { } yaw)
+            State.Facing = Facing(yaw);
+    }
+
+    public void SetSensitivity(in PlayingActions did)
+    {
+        if (did.Sensitivity is { } sensitivity)
+            config.MoveSensitivity = sensitivity;
+        if (did.SensitivitySet)
+            save();
+    }
+
+    public static float Facing(float yaw)
+    {
+        if (Ground() is not var (right, away))
+            return 0;
+        var looks = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
+        return MathF.Atan2(Vector3.Dot(looks, right), Vector3.Dot(looks, away));
     }
 
     /// <summary>Has whoever is picked go where the pad, the lever and the dial say, as far as this frame takes them.</summary>
     private void Move(in PlayingActions did)
     {
-        if (director.MoveProblem != null || director.DrawnFor(State.Who) is not { } drawn || Ground() is not var (right, away))
+        if (director.MoveProblem != null || director.DrawnFor(State.Who) is not { } drawn)
         {
             LetGo();
             return;
         }
-        var (at, yaw) = held is { } before && before.Who == State.Who ? (before.At, before.Yaw) : drawn;
-        var still = did.Push == Vector2.Zero && did.Lift == 0 && did.Turn == 0;
-        if (!still)
-        {
-            var step = Pace * config.MoveSensitivity * (ImGui.GetIO().KeyShift ? Slowly : 1) * Math.Min(ImGui.GetIO().DeltaTime, .1f);
-            var (across, up) = (did.Push * did.Push.Length(), did.Lift * MathF.Abs(did.Lift));
-            at += (right * across.X + away * across.Y + Vector3.UnitY * up) * step;
-            if (Vector3.Distance(at, drawn.At) is > Ahead and var far)
-                at = drawn.At + (at - drawn.At) * Ahead / far;
-            // From above, clockwise is the other way than the game counts.
-            yaw = LineUp.Wrap(yaw - did.Turn * config.MoveSensitivity);
-        }
-        held = (State.Who, at, yaw, director.Run, director.SharedMovement);
-        if (!still)
-            director.MoveSelected(State.Who, at, yaw);
+        var target = held is { } before && before.Who == State.Who ? (before.At, before.Yaw) : drawn;
+        if (Step(did, drawn.At, ref target))
+            director.MoveSelected(State.Who, target.At, target.Yaw);
+        held = (State.Who, target.At, target.Yaw, director.Run, director.SharedMovement);
+    }
+
+    /// <summary>One frame of the same camera-relative drag in the panel and the small overlay.</summary>
+    public bool Step(in PlayingActions did, Vector3 drawn, ref (Vector3 At, float Yaw) target)
+    {
+        if ((did.Push == Vector2.Zero && did.Lift == 0 && did.Turn == 0) || Ground() is not var (right, away))
+            return false;
+        var step = Pace * config.MoveSensitivity * (ImGui.GetIO().KeyShift ? Slowly : 1) * Math.Min(ImGui.GetIO().DeltaTime, .1f);
+        var (across, up) = (did.Push * did.Push.Length(), did.Lift * MathF.Abs(did.Lift));
+        target.At += (right * across.X + away * across.Y + Vector3.UnitY * up) * step;
+        if (Vector3.Distance(target.At, drawn) is > Ahead and var far)
+            target.At = drawn + (target.At - drawn) * Ahead / far;
+        // From above, clockwise is the other way than the game counts.
+        target.Yaw = LineUp.Wrap(target.Yaw - did.Turn * config.MoveSensitivity);
+        return true;
     }
 
     private void LetGo()

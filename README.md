@@ -30,6 +30,7 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 - **Partners outside GPose:** pick **On my screen** in the roles, or the add-partner button above the tiles, to play with partners only you see. You play your role for real, they come from the same sources as in GPose, and you can bring them over, move and remove them. A partner that came with an animation leaves when it ends; one you added with the button stays until you remove them, change zones or open GPose. Slappy & Grabby's DPS works with them too.
 - **DPS:** an animation can start Slappy & Grabby's DPS and end it when it ends. Plappy picks who gives and who receives, or you set it under **Edit roles**.
 - **Position** lets you move and turn with the pad, lever, dial or in-world handles. You can save your own position with the animation.
+- **Move outside Plappy** is optional. In `/plappy settings` under **Playing**, enable **Show Move for loops outside Plappy**. When you start a looping emote, sit or lie down, a small overlay lets you move and turn yourself with Simple Heels. Drag its background to reposition it. Close it to hide it for the current loop.
 
 ## Playing with others
 

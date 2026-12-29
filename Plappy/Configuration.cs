@@ -26,6 +26,9 @@ public sealed class Configuration : IPluginConfiguration
     /// <summary>Move onto the host's spot with Simple Heels, so everyone sees you there.</summary>
     public bool LineUp { get; set; } = true;
 
+    /// <summary>Show the small Move controls for loops started outside Plappy.</summary>
+    public bool MoveOverlay { get; set; }
+
     /// <summary>Pick the DPS that goes with an animation from its clips, unless it was set by hand.</summary>
     public bool AutoDps { get; set; } = true;
 

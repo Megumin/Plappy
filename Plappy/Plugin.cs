@@ -91,6 +91,7 @@ public sealed class Plugin : IDalamudPlugin
         windows.AddWindow(playing.Panel);
         windows.AddWindow(settings);
         windows.AddWindow(position);
+        windows.AddWindow(new MoveOverlay(config, director, playing, job, gui));
         windows.AddWindow(changelog);
         host.Draw += windows.Draw;
         // GPose is where the pictures are taken; the job hides the game's UI, which would take Plappy's windows with it.
@@ -148,6 +149,7 @@ public sealed class Plugin : IDalamudPlugin
         try
         {
             mods.Tick();
+            director.ObserveMoveLoop();
             director.Tick();
             queue.Tick();
             wires.Tick();

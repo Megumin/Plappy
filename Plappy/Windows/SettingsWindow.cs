@@ -61,7 +61,9 @@ internal sealed class SettingsWindow : ToolWindow
             "An animation on an emote that doesn't loop ends with it. On, it starts over until somebody stops it. Whoever starts an animation decides for everyone. In GPose it always starts over.");
         Check("Line up with Simple Heels", config.LineUp, on => config.LineUp = on,
             "Use a temporary offset to line up when you join an animation. Partners in a shared animation can also move you with Move, even when you started it. Your sync plugin shows the offset to everyone. Turn this off to decline partner moves.");
-        if (config.LineUp && !heels.Ready)
+        Check("Show Move for loops outside Plappy", config.MoveOverlay, on => config.MoveOverlay = on,
+            "Show a small pad, lever and dial when you start a looping emote, sit or lie down outside Plappy. Move and turn yourself with Simple Heels. Close the overlay to hide it for that loop.");
+        if ((config.LineUp || config.MoveOverlay) && !heels.Ready)
             Ui.Hint("Simple Heels isn't running.");
         Check("Pick the DPS automatically", config.AutoDps, on => config.AutoDps = on,
             "Plappy sees in an animation who gives, who receives and where, and has Slappy & Grabby start that DPS with it. Slappy asks your partner by its own DPS permission. Off, only what you set with Edit roles starts.");

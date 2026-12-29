@@ -1,3 +1,4 @@
+using Plappy.Sync;
 using Plappy.Windows;
 using static Plappy.Tests.Support;
 
@@ -168,6 +169,39 @@ internal static class ViewSwitchScenarios
         Shows("none", new Screen(false).Started().Command().Library().Controls().End(), "and back to the panel, so the panel was last");
         Shows("library", new Screen(false).Started().Command().Library().Another().Frame(Grows).End(), "and started another one there, so it was open at that one's start");
         Shows("library", new Screen(true).Started().End().Frame(100), "nothing changes later");
+
+        NaturalLoops();
+    }
+
+    private static void NaturalLoops()
+    {
+        var loop = new MoveLoop();
+        Check(!loop.Show(true, false), "idle and one-shot emotes have no loop");
+        loop.Observe((false, 6, 0), playing: true);
+        Check(!loop.Show(true, true), "regular playback has its own controls");
+        loop.Observe((false, 6, 0), playing: false);
+        Check(!loop.Show(true, false), "Stop can leave Plappy's real emote playing");
+        loop.Observe(null, playing: false);
+        loop.Observe((false, 6, 0), playing: false);
+        Check(!loop.Show(false, false), "the overlay is optional");
+        Check(loop.Show(true, false), "the same emote started again by hand gets Move");
+        var first = loop.Generation;
+        loop.Observe((false, 6, 0), playing: true);
+        Check(!loop.Show(true, true), "a playlist switch or Plappy play hides a pre-existing loop");
+        loop.Observe((false, 6, 0), playing: false);
+        Check(loop.Show(true, false) && loop.Generation == first, "return to the same natural loop");
+        loop.Dismiss();
+        loop.Observe((false, 6, 0), playing: false);
+        Check(!loop.Show(true, false), "close stays closed for that loop");
+        loop.Observe((true, 2, 0), playing: false);
+        Check(loop.Show(true, false) && loop.Generation != first, "a chair pose opens a fresh overlay without a frame of idle");
+        loop.Dismiss();
+        loop.Observe((true, 2, 1), playing: false);
+        Check(loop.Show(true, false), "a new seated pose gets its own controls");
+        loop.Dismiss();
+        Check(!loop.Show(false, false) && loop.Show(true, false), "turning the option back on reopens a dismissed overlay");
+        loop.Observe(null, playing: false);
+        Check(!loop.Show(true, false), "standing up closes Move");
     }
 
     public static void Closed()
