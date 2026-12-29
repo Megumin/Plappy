@@ -95,7 +95,7 @@ internal static partial class RoleGuess
         if (all.Count == 0)
             return [];
 
-        var paired = hint?.Paired ?? (PairedName().IsMatch(mod.Name) ||
+        var paired = hint?.Paired ?? (PairedName().IsMatch(mod.Name) || PairedPoses(parts, content) ||
                      parts.Any(part => part.Group is { } group && (NamesRole(part.Option.Name) || RoleGroup().Matches(group.Name).Any(word => word.Index == 0 || !word.Value.Equals("position", StringComparison.OrdinalIgnoreCase)))) ||
                      // A group for each role: "Giver", "Receiver".
                      parts.Select(part => part.Group?.Name).OfType<string>().Distinct().Count(NamesRole) > 1);
@@ -126,6 +126,41 @@ internal static partial class RoleGuess
             var keys = Keys(option);
             return new Part(group, option, keys, keys.Count > 1);
         }
+    }
+
+    /// <summary>
+    /// A choice of complete pairs, even without role names: each option supplies two different motions on two seats of the same kind.
+    /// A single pair of slots, a pack of solo emotes or the same motion copied to both seats isn't enough.
+    /// </summary>
+    private static bool PairedPoses(List<Part> parts, Func<string, string?>? content)
+    {
+        if (parts.Count < 2)
+            return false;
+        ModGroup? group = null;
+        var choices = 0;
+        foreach (var part in parts)
+        {
+            if (part.Keys is not [var a, var b])
+                return false;
+            var (posture, number) = AnimPaths.PoseOf(a);
+            var (other, secondNumber) = AnimPaths.PoseOf(b);
+            if (posture is not (Posture.Ground or Posture.Chair or Posture.Doze) || posture != other || number == 0 || secondNumber == 0)
+                return false;
+            var first = MotionsOf(part, a).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var second = MotionsOf(part, b).ToList();
+            // A separate group can supply the lead-ins for every version.
+            if (first.Count == 0 && second.Count == 0)
+                continue;
+            group ??= part.Group;
+            if (group is null or { Kind: GroupKind.Combining } || part.Group != group ||
+                first.Count == 0 || second.Count == 0 || first.Overlaps(second))
+                return false;
+            choices++;
+        }
+        return choices >= 2;
+
+        IEnumerable<string> MotionsOf(Part part, string key) =>
+            Clips([part], key).Select(clip => content?.Invoke(clip.Local) ?? clip.Local);
     }
 
     private static PairAnimation Alone(ModData mod, List<Part> parts, string key, bool named) =>
@@ -435,7 +470,10 @@ internal static partial class RoleGuess
         var whole = parts.Where(part => part.Group != null && (people > 0 ? part.Keys.Count == people : part.Keys.Count is >= 2 and <= MaxRoles)).ToList();
         if (whole.Count == 0)
             return null;
-        var sets = whole.GroupBy(part => string.Join('|', part.Keys)).ToList();
+        // A size difference describes the pair. Picking "Big" separately by each actor's body can mix two versions of the pose.
+        var shared = whole.Count > 1 && whole.TrueForAll(part => part.Group == whole[0].Group && part.Keys.Count == 2 &&
+            part.Option.Name.Contains("size difference", StringComparison.OrdinalIgnoreCase));
+        var sets = whole.GroupBy(part => string.Join('|', part.Keys) + (shared ? $"|{part.Option.Name}" : "")).ToList();
         return [.. sets.Take(12).Select(set =>
         {
             var first = set.First();

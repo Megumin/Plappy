@@ -118,11 +118,48 @@ internal static class PickupScenarios
             Group("Couch Cuddles Animation", Option("Hugger", Pap("emote/s_pose02_loop", "2.pap")), Option("Hugged", Pap("emote/s_pose03_loop", "3.pap")))), Two);
         Same("Hugger=s_pose01 + Hugged=s_pose04; Hugger=s_pose02 + Hugged=s_pose03", Said(cuddles), "a group with both of them is an animation");
 
+        PairedPoses();
+
         string[] Sits(string file) => [Pap("emote/s_pose01_loop", file + "1.pap"), Pap("emote/s_pose02_loop", file + "2.pap"), Pap("emote/s_pose03_loop", file + "3.pap")];
         Same("Giving=s_pose01 + Receiving=s_pose01; Giving=s_pose02 + Receiving=s_pose02; Giving=s_pose03 + Receiving=s_pose03",
             Said(RoleGuess.Find(Named("Seated Idle", "", Group("Giving", Option("Miqo F", Sits("g"))), Group("Receiving", Option("Standard M", Sits("r")))), Two)), "a group per role that both have every pose");
         var kitties = RoleGuess.Find(Named("Kitties", "", Group("I am a SMALL Kitty:", Option("Hugging a LARGE kitty", Sits("a")), Option("Hugging a SMALL kitty", Sits("b")))), Two);
         Check(kitties is [{ Roles: [{ KeyByHand: true, Variants.Count: 3 }, { KeyByHand: true, Variants.Count: 3 }] }], "options that hold every pose are bodies, not roles");
+    }
+
+    private static void PairedPoses()
+    {
+        const string group = "★ Animation (Pick One)";
+        var options = new List<string>();
+        foreach (var pose in new[] { 1, 2 })
+            foreach (var size in new[] { "Big", "Smaller" })
+                foreach (var (place, prefix) in new[] { ("Floor", "j"), ("Chair", "s") })
+                {
+                    var name = $"(Pose {pose}) {place} {size} Size Difference";
+                    options.Add(Option(name, Pap($"emote/{prefix}_pose01_loop", $"{name}-1.pap"), Pap($"emote/{prefix}_pose02_loop", $"{name}-2.pap")));
+                }
+        var mod = Named("Ride it Like A Pro", "", Group(group, [.. options]).Replace("Single", "Multi"), Group("Sound", Option("On")));
+        var found = RoleGuess.Find(mod);
+        Same(8, found.Count, "both poses, places and size differences");
+        Same(8, found.Select(animation => animation.Id).Distinct().Count(), "versions on the same slots keep their own ids");
+        foreach (var option in mod.Groups[0].Options)
+        {
+            var animation = found.Single(each => each.Name == $"{mod.Name}: {option.Name}");
+            var prefix = option.Name.Contains("Floor") ? "j" : "s";
+            Check(animation.Paired && animation.Roles.Select(role => role.Key).SequenceEqual([$"emote/{prefix}_pose01", $"emote/{prefix}_pose02"]), "both roles in the right posture");
+            var current = new Dictionary<string, List<string>> { [group] = [mod.Groups[0].Options[0].Name] };
+            foreach (var role in animation.Roles)
+                Same($"{group}: {option.Name}", OptionPick.Files(mod, @"C:\M", role, Race.Of("c0901")!, null, current)?.Picked, "both use the same version despite a collection pick");
+        }
+        Same(8, RoleGuess.Find(mod, Two).Count, "the same versions in a partner folder");
+        Check(RoleGuess.Find(mod, PeopleHint.Holding(1)).TrueForAll(animation => !animation.Paired), "an explicit solo folder wins");
+        Check(RoleGuess.Find(mod, null, file => file[..^6]).TrueForAll(animation => !animation.Paired), "each option copying one motion to two slots is still solo");
+
+        var core = Group("Core", Option("Core", Pap("emote/j_pose01_start", "a.pap"), Pap("emote/j_pose02_start", "b.pap")));
+        var slow = Option("Slow", Pap("emote/j_pose01_loop", "a1.pap"), Pap("emote/j_pose02_loop", "b1.pap"));
+        var fast = Option("Fast", Pap("emote/j_pose01_loop", "a2.pap"), Pap("emote/j_pose02_loop", "b2.pap"));
+        Check(RoleGuess.Find(Named("Stand-up Citizens", "", core, Group("Speed Toggle", slow, fast))) is [{ Paired: true, Roles.Count: 2 }], "a shared lead-in doesn't split the pair");
+        Check(RoleGuess.Find(Named("Sits", "", core, Group("Speed Toggle", slow))).TrueForAll(animation => !animation.Paired), "the lead-in isn't a second choice");
     }
 
     public static void ThreePeople()
