@@ -27,15 +27,15 @@ internal sealed class PlayingControl
     private (string? Of, string Title) starting = (null, string.Empty);
 
     // For whom the names were made, and when they are looked at again.
-    private (string? Title, int People, bool Group) castFor;
+    private (int Run, int People, bool Group, bool Shared) castFor;
     private long nextCast;
     // When it is looked at again whether the speed can be set and who sets the pace, which goes through everyone each time.
     private long nextPace;
     private (bool Started, bool BySlappy) paced;
     // When a DPS didn't start or end.
     private long refused;
-    // Who is moved, and to where: they are drawn there only a frame later. With the animation and how far it was, for another one can take its place.
-    private (int Who, Vector3 At, float Yaw, string? Animation, double Elapsed)? held;
+    // Keep the drag with the same person in the same run, also when the next animation has the same title or no library id.
+    private (int Who, Vector3 At, float Yaw, int Run, bool Shared)? held;
     // Whether what is held was for the animation before, and has to be let go first.
     private bool spent;
 
@@ -87,8 +87,7 @@ internal sealed class PlayingControl
     public void Frame()
     {
         views?.Frame((director.Active || Coming != null) && !job.Running);
-        // A jump back is the same animation from the start; its time can also be put right by a little.
-        if (held is { } it && (it.Animation != director.PlayingId || director.Elapsed < it.Elapsed - 1))
+        if (held is { } it && (it.Run != director.Run || it.Shared != director.SharedMovement || it.Who != position.Who))
         {
             LetGo();
             spent = true;
@@ -155,13 +154,17 @@ internal sealed class PlayingControl
     private void Fill()
     {
         var group = director.Grouped;
-        if (castFor != (director.Title, director.People.Count, group) || Environment.TickCount64 >= nextCast)
+        var shared = director.SharedMovement;
+        if (castFor != (director.Run, director.People.Count, group, shared) || Environment.TickCount64 >= nextCast)
         {
-            castFor = (director.Title, director.People.Count, group);
+            castFor = (director.Run, director.People.Count, group, shared);
             nextCast = Environment.TickCount64 + 1000;
-            State.Movable = group ? director.MoveNames : ["You"];
+            State.Movable = group || shared ? director.MoveNames : ["You"];
+            State.PickProblems = shared ? new string?[State.Movable.Count] : [];
             State.Cast = string.Join(", ", group ? director.GroupNames : director.People.Select(person => person.Name));
         }
+        for (var i = 0; i < State.PickProblems.Length; i++)
+            State.PickProblems[i] = director.PickProblem(i);
         if (position.Who >= State.Movable.Count)
             position.Who = 0;
         State.Title = director.Title ?? string.Empty;
@@ -174,7 +177,7 @@ internal sealed class PlayingControl
                 starting = (next, $"Starting {next}");
             (State.Title, State.Cast, State.Status, State.StatusIsProblem) = (starting.Title, string.Empty, string.Empty, false);
         }
-        State.Who = group ? position.Who : 0;
+        State.Who = group || shared ? position.Who : 0;
         State.Sensitivity = config.MoveSensitivity;
         State.MoveProblem = director.MoveProblem;
         State.Places = position.Places;
@@ -193,7 +196,7 @@ internal sealed class PlayingControl
             if (State.BySlappy)
                 (State.MinSpeed, State.MaxSpeed, State.SpeedProblem, State.SpeedNote) = (0, Math.Min(Director.MaxSpeed, SlappyPanel.Fastest * director.Speed), null, null);
         }
-        if ((held is { } now ? now.Yaw : Drawn(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
+        if ((held is { } now ? now.Yaw : director.DrawnFor(State.Who)?.Yaw) is { } yaw && Ground() is var (right, away))
         {
             var looks = new Vector3(MathF.Sin(yaw), 0, MathF.Cos(yaw));
             State.Facing = MathF.Atan2(Vector3.Dot(looks, right), Vector3.Dot(looks, away));
@@ -203,7 +206,7 @@ internal sealed class PlayingControl
     /// <summary>Has whoever is picked go where the pad, the lever and the dial say, as far as this frame takes them.</summary>
     private void Move(in PlayingActions did)
     {
-        if (director.MoveProblem != null || Drawn(State.Who) is not { } drawn || Ground() is not var (right, away))
+        if (director.MoveProblem != null || director.DrawnFor(State.Who) is not { } drawn || Ground() is not var (right, away))
         {
             LetGo();
             return;
@@ -220,13 +223,9 @@ internal sealed class PlayingControl
             // From above, clockwise is the other way than the game counts.
             yaw = LineUp.Wrap(yaw - did.Turn * config.MoveSensitivity);
         }
-        held = (State.Who, at, yaw, director.PlayingId, director.Elapsed);
-        if (still)
-            return;
-        if (director.Grouped)
-            director.MoveInGroup(State.Who, at, yaw);
-        else
-            director.MoveTo(at, yaw);
+        held = (State.Who, at, yaw, director.Run, director.SharedMovement);
+        if (!still)
+            director.MoveSelected(State.Who, at, yaw);
     }
 
     private void LetGo()
@@ -236,8 +235,6 @@ internal sealed class PlayingControl
         held = null;
         director.MoveDone();
     }
-
-    private (Vector3 At, float Yaw)? Drawn(int who) => director.Grouped ? director.DrawnInGroup(who) : director.Drawn();
 
     /// <summary>On the ground, to the right of the camera and away from it.</summary>
     private static (Vector3 Right, Vector3 Away)? Ground()

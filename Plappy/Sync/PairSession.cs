@@ -31,6 +31,9 @@ internal sealed class Invited(string uid)
 
     public bool Mute { get; set; }
 
+    public bool Movable { get; set; }
+    public int[] AskedMoves { get; } = new int[PairPacket.MaxRoles];
+
     /// <summary>This clock less theirs, by their fastest packet.</summary>
     public long Offset { get; set; } = long.MaxValue;
 }
@@ -175,6 +178,71 @@ internal sealed class PairSession
             Packet = Packet with { Muted = muted };
     }
 
+    /// <summary>Whether this client's Simple Heels accepts moves from partners right now.</summary>
+    private bool Movable { get; set; }
+
+    /// <summary>The host's number for the last move this client took, also sent with its own spot.</summary>
+    private int SeenMove { get; set; }
+
+    // Slappy relays the latest state. Keep the last request for each partner so two quick drags both reach the host.
+    private readonly List<SharedMove> moves = [];
+
+    /// <summary>After a request, always report where we actually stayed, even if it was declined and we never moved ourselves.</summary>
+    public JoinPacket Answer(JoinStage at, string why, Placement? own, Placement current) => new(Id, at, why)
+    {
+        Place = own ?? (SeenMove != 0 ? current : null), Can = Can.All, Ask = Ask, Queue = OwnQueue, Posing = Posing, Mute = OwnMute,
+        Movable = Movable, SeenMove = SeenMove, Moves = moves,
+    };
+
+    /// <summary>Update availability each tick and take a new request once. Never catch up on moves missed while unavailable.</summary>
+    public Placement? TakeMove(bool ready)
+    {
+        var was = Movable;
+        Movable = ready && Stage == SessionStage.Playing && !Posing;
+        if (was != Movable)
+            TellMovable();
+        var mine = MyRole;
+        if (mine.Move <= SeenMove)
+            return null;
+        SeenMove = mine.Move;
+        return was && Movable && SharedMove.InReach(mine.Place, rounded: true) ? mine.Place : null;
+    }
+
+    private void TellMovable()
+    {
+        if (!Host)
+            return;
+        var mask = Movable ? 1 : 0;
+        for (var i = 0; i < invited.Count; i++)
+            if (invited[i].Movable)
+                mask |= 1 << (i + 1);
+        if (Packet.Movable != mask)
+            Packet = Packet with { Movable = mask };
+    }
+
+    /// <summary>Ask a partner to take this spot from the host's anchor, directly as host or through the host otherwise.</summary>
+    public void MovePartner(int role, Placement place)
+    {
+        if (Stage != SessionStage.Playing || Posing || !CanMove(role, Self) || !SharedMove.InReach(place))
+            return;
+        if (Host)
+            SendMove(role, place);
+        else if (moves.FindIndex(move => move.Role == role) is >= 0 and var index)
+            moves[index] = new SharedMove(role, moves[index].Number + 1, place);
+        else
+            moves.Add(new SharedMove(role, 1, place));
+    }
+
+    private bool CanMove(int role, string by) => role >= 0 && role < Packet.Roles.Count && Packet.Roles[role].Uid != by &&
+        (Packet.Movable & ~Packet.Posing & 1 << role) != 0;
+
+    private void SendMove(int role, Placement place)
+    {
+        var roles = Packet.Roles.ToArray();
+        roles[role] = roles[role] with { Place = place, Move = roles[role].Move + 1 };
+        Packet = Packet with { Roles = roles };
+    }
+
     /// <summary>Goes up when <see cref="Others"/> has changed.</summary>
     public int QueueChanges { get; private set; }
 
@@ -281,7 +349,11 @@ internal sealed class PairSession
             if (host.Roles.Select(role => (role.Uid, role.Key, role.Hash)).SequenceEqual(Packet.Roles.Select(role => (role.Uid, role.Key, role.Hash))))
                 Packet = Stage == SessionStage.Preparing
                     ? host with { Dps = Packet.Dps, Round = Packet.Round }
-                    : Packet with { Height = host.Height, Can = host.Can, Queue = host.Queue, Posing = host.Posing, Muted = host.Muted, Roles = [.. Packet.Roles.Zip(host.Roles, (role, now) => role with { Place = now.Place })] };
+                    : Packet with
+                    {
+                        Height = host.Height, Can = host.Can, Queue = host.Queue, Posing = host.Posing, Muted = host.Muted, Movable = host.Movable,
+                        Roles = [.. Packet.Roles.Zip(host.Roles, (role, next) => next.Move < role.Move ? role : role with { Place = next.Place, Move = next.Move })],
+                    };
             if (Packet.Queue != queue)
                 QueueChanges++;
             if (host.Start != 0 && Stage == SessionStage.Preparing)
@@ -310,6 +382,8 @@ internal sealed class PairSession
             TellPosing();
             person.Mute = join.Mute;
             TellMuted();
+            person.Movable = join.Movable && !join.Posing && join.Stage == JoinStage.Ready;
+            TellMovable();
             if (join.Ask is var (rate, seq) && seq != person.Asked)
             {
                 person.Asked = seq;
@@ -317,9 +391,18 @@ internal sealed class PairSession
                 if (Stage == SessionStage.Playing && now >= StartAt && Without(Can.Speed) == null)
                     Set(Math.Max(rate, Slowest), now);
             }
-            // Told on to everyone with the roles.
+            // An answer already on the way when a partner moved them still has the old spot.
             if (join.Place is { } place)
-                Packet = Packet with { Roles = [.. Packet.Roles.Select(role => role.Uid == uid ? role with { Place = place } : role)] };
+                Packet = Packet with { Roles = [.. Packet.Roles.Select(role => role.Uid == uid && role.Move == join.SeenMove ? role with { Place = place } : role)] };
+            foreach (var move in join.Moves)
+            {
+                if (move.Role < 0 || move.Role >= Packet.Roles.Count || move.Number <= person.AskedMoves[move.Role])
+                    continue;
+                person.AskedMoves[move.Role] = move.Number;
+                if (Stage == SessionStage.Playing && now >= StartAt && person.Answer == JoinStage.Ready && join.Stage == JoinStage.Ready &&
+                    !join.Posing && CanMove(move.Role, uid) && SharedMove.InReach(move.Place, rounded: true))
+                    SendMove(move.Role, move.Place);
+            }
             if (join.Stage == JoinStage.Failed)
                 End(join.Why.Length > 0 ? join.Why : "Your partner couldn't load the animation.");
             else if (person.Answer != join.Stage)

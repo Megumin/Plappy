@@ -60,7 +60,7 @@ internal sealed class SettingsWindow : ToolWindow
         Check("Repeat emotes that play once", config.Repeat, on => config.Repeat = on,
             "An animation on an emote that doesn't loop ends with it. On, it starts over until somebody stops it. Whoever starts an animation decides for everyone. In GPose it always starts over.");
         Check("Line up with Simple Heels", config.LineUp, on => config.LineUp = on,
-            "When you join someone, your Simple Heels temporary offset moves you onto their spot, and your sync plugin shows it to everyone. Off, only those taking part see you there.");
+            "Use a temporary offset to line up when you join an animation. Partners in a shared animation can also move you with Move, even when you started it. Your sync plugin shows the offset to everyone. Turn this off to decline partner moves.");
         if (config.LineUp && !heels.Ready)
             Ui.Hint("Simple Heels isn't running.");
         Check("Pick the DPS automatically", config.AutoDps, on => config.AutoDps = on,

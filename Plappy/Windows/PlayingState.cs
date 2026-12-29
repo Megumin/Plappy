@@ -42,6 +42,9 @@ internal sealed class PlayingState
     /// <summary>The people who can be moved, and which of them is.</summary>
     public IReadOnlyList<string> Movable { get; set; } = [];
 
+    /// <summary>In a shared animation, why each choice is unavailable, or null when it can be moved.</summary>
+    public string?[] PickProblems { get; set; } = [];
+
     public int Who { get; set; }
 
     /// <summary>Where that one looks on the screen from above, in radians clockwise from away from the camera.</summary>

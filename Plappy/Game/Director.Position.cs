@@ -32,7 +32,7 @@ internal sealed unsafe partial class Director
     private bool Joined => session is { Host: false } && stage != null;
 
     /// <summary>Why nobody can be moved now, or null.</summary>
-    public string? MoveProblem => Grouped ? null : client.IsGPosing ? "Play an animation in GPose first. Then everyone in it can be moved here." : OwnMoveProblem;
+    public string? MoveProblem => Grouped || SharedMovement ? null : client.IsGPosing ? "Play an animation in GPose first. Then everyone in it can be moved here." : OwnMoveProblem;
 
     /// <summary>Why you can't be moved outside GPose now, or null.</summary>
     private string? OwnMoveProblem => !heels.Ready ? "Moving yourself needs Simple Heels."
@@ -54,10 +54,10 @@ internal sealed unsafe partial class Director
         ? [.. stage!.People.Zip(playing.Order, (person, role) => $"{playing.Animation.Roles[role].Name}: {person.Name}")] : [];
 
     /// <summary>
-    /// Whom can be moved, each on their own: in GPose the animation's people, outside it the partners and you when Simple Heels can. After them,
-    /// all of an animation's people together.
+    /// Whom the handles can be put on, including groups. Shared picks stay in the list while unavailable.
     /// </summary>
-    public IReadOnlyList<string> MoveNames => [.. Singles(), .. Together ? [stage!.People.Count == 2 ? "Both" : "Everyone"] : Array.Empty<string>()];
+    public IReadOnlyList<string> MoveNames => SharedMovement ? [.. Targets.Select(target => target.Name)]
+        : [.. Singles(), .. Together ? [stage!.People.Count == 2 ? "Both" : "Everyone"] : Array.Empty<string>()];
 
     private IEnumerable<string> Singles() => client.IsGPosing ? GroupNames
         : [.. cast.Actors.Where(Placeable).Select(partner => partner.Label), .. OwnMoveProblem == null ? ["You"] : Array.Empty<string>()];
@@ -162,6 +162,12 @@ internal sealed unsafe partial class Director
 
     public void MoveDone()
     {
+        drag = null;
+        FinishOwnMove();
+    }
+
+    private void FinishOwnMove()
+    {
         if (!moving)
             return;
         moving = false;
@@ -264,6 +270,8 @@ internal sealed unsafe partial class Director
     {
         entry = null;
         group = null;
+        targets = null;
+        drag = null;
         savedOffset = ownSpot = null;
         givenSpot = default;
         lastOffset = null;

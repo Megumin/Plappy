@@ -829,6 +829,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
                 Recheck(on);
                 Hold(on, now);
                 NoLoop();
+                session?.TakeMove(false);
                 // A speed someone asks for meanwhile is for everyone else's screen too, and so is the playlist, also from someone who joined.
                 Tell();
                 Answer(JoinStage.Ready, string.Empty);
@@ -883,6 +884,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (session != null)
         {
             Carry(you, now);
+            FollowMove(session, ready);
             if (!session.Host)
                 Answer(ready ? JoinStage.Ready : !go ? JoinStage.Looking : you.Files == null ? JoinStage.Missing : JoinStage.Preparing, string.Empty);
             session.Tick(ready, now);
@@ -1370,7 +1372,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     private void Answer(JoinStage at, string why)
     {
         if (session is { Host: false })
-            Send(PairPacket.Write(new JoinPacket(session.Id, at, why) { Place = ownSpot, Can = Can.All, Ask = session.Ask, Queue = session.OwnQueue, Posing = session.Posing, Mute = config.MuteSounds }), [session.HostUid], session.Id, Title);
+            Send(PairPacket.Write(session.Answer(at, why, ownSpot, stage!.You!.Place)), [session.HostUid], session.Id, Title);
     }
 
     private string? Send(string packet, string[] uids, string id, string? title)

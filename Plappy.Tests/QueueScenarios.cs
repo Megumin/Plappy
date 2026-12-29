@@ -196,6 +196,14 @@ internal static class QueueScenarios
                             : told.Entries[0].Title.Length > 0 || title == 0 ? "fewer entries" : "no title");
                     }
         Check(steps.Contains("whole") && steps.Contains("short names") && steps.Contains("fewer entries") && steps.Contains("no title"), $"every step was needed somewhere: {string.Join(", ", steps)}");
+        var moving = Fullest("🐈", PairPacket.MaxRoles, new ToldQueue(4, [new QueueEntry("0001", "Title", 60, Day)]));
+        var moved = PairPacket.Write(moving with
+        {
+            Movable = (1 << PairPacket.MaxRoles) - 1, Muted = true,
+            Roles = [.. moving.Roles.Select(role => role with { Move = int.MaxValue, Place = new Placement(-1.2345f, -1.2345f, -1.2345f, -123.4567f) })],
+        });
+        Check(moved.Length <= PairPacket.MaxLength && PairPacket.Read(moved) is HostPacket { Queue.Entries.Count: 1 } full &&
+            full.Roles.All(role => role.Move == int.MaxValue), $"the first entry fits even after everyone moves ({moved.Length})");
         // With no room for a single one, as a longer packet of a later Plappy could leave it.
         var crowded = Fullest("n", PairPacket.MaxRoles, new ToldQueue(4, [new QueueEntry("0001", "Title", 60, Day)]));
         crowded = crowded with { Roles = [.. crowded.Roles.Select(role => role with { Uid = role.Uid + new string('u', 42) })] };

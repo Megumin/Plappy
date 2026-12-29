@@ -26,7 +26,7 @@ internal sealed class PositionGizmo(Director director)
 
     public void Draw()
     {
-        if (director.MoveProblem != null || (director.Grouped ? director.DrawnInGroup(Who) : director.Drawn()) is not { } you || GameCamera.Read() is not { } camera)
+        if (director.MoveProblem != null || director.DrawnFor(Who) is not { } you || GameCamera.Read() is not { } camera)
         {
             End();
             return;
@@ -79,10 +79,7 @@ internal sealed class PositionGizmo(Director director)
         if (!moved)
             return;
         var (at, yaw) = (matrix.Translation - Raised, MathF.Atan2(matrix.M31, matrix.M33));
-        if (director.Grouped)
-            director.MoveInGroup(Who, at, yaw);
-        else
-            director.MoveTo(at, yaw);
+        director.MoveSelected(Who, at, yaw);
     }
 
     /// <summary>Lets go when it is no longer drawn, also in the middle of a drag.</summary>

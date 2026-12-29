@@ -42,7 +42,11 @@ internal readonly record struct Placement(float Left, float Up, float Forward, f
 /// One person of a shared animation as the host describes them: who, which timeline, and the file by its SHA1 and size, so each client finds
 /// its own copy. <paramref name="Carrier"/> is the game path the host has the file loaded under for the sync plugins, or empty.
 /// </summary>
-internal sealed record PacketRole(string Uid, string Name, string Key, string Hash, long Size, string Carrier, Placement Place, float Lead);
+internal sealed record PacketRole(string Uid, string Name, string Key, string Hash, long Size, string Carrier, Placement Place, float Lead)
+{
+    /// <summary>The host's number for the last move a partner asked of this role. Moving yourself doesn't change it.</summary>
+    public int Move { get; init; }
+}
 
 /// <summary>What someone's Plappy can do beyond the packets of 1.0.0, told as one number: an older one tells nothing.</summary>
 [Flags]
@@ -93,6 +97,9 @@ internal sealed record HostPacket(string Session, string Name, string Source, lo
 
     /// <summary>Whether someone in it has the animation's sounds muted, which goes for everyone.</summary>
     public bool Muted { get; init; }
+
+    /// <summary>Who can be moved through their own Simple Heels now, one bit per role.</summary>
+    public int Movable { get; init; }
 }
 
 internal enum JoinStage
@@ -132,6 +139,10 @@ internal sealed record JoinPacket(string Session, JoinStage Stage, string Why)
 
     /// <summary>Whether they have the animation's sounds muted.</summary>
     public bool Mute { get; init; }
+
+    public bool Movable { get; init; }
+    public int SeenMove { get; init; }
+    public IReadOnlyList<SharedMove> Moves { get; init; } = [];
 }
 
 /// <summary>
@@ -175,12 +186,15 @@ internal static partial class PairPacket
     public static string Write(HostPacket packet)
     {
         var text = Write(packet, 60, 24);
-        if (text.Length > MaxLength)
-            text = Write(packet, 12, 6);
+        if (text.Length <= MaxLength)
+            return text;
+        // Make room for six move numbers even when every letter of the names takes six characters on the wire.
+        var (name, part) = packet.Movable != 0 || packet.Roles.Any(role => role.Move != 0) ? (4, 4) : (12, 6);
+        text = Write(packet, name, part);
         while (text.Length > MaxLength && packet.Queue is { Entries: [var first, ..] entries } queue)
         {
             packet = packet with { Queue = queue with { Entries = entries.Count > 1 ? [.. entries.SkipLast(1)] : first.Title.Length > 0 ? [first with { Title = string.Empty }] : first.Out != 0 ? [first with { Out = 0 }] : [] } };
-            text = Write(packet, 12, 6);
+            text = Write(packet, name, part);
         }
         return text;
     }
@@ -208,6 +222,11 @@ internal static partial class PairPacket
             text["g"] = packet.Posing;
         if (packet.Muted)
             text["z"] = 1;
+        if (packet.Movable != 0)
+            text["b"] = packet.Movable;
+        // Keep the eleven fields of a role readable by an older partner.
+        if (packet.Roles.Any(role => role.Move != 0))
+            text["u"] = new JsonArray([.. packet.Roles.Select(role => (JsonNode)role.Move)]);
         return text.ToJsonString(Plain);
     }
 
@@ -237,6 +256,13 @@ internal static partial class PairPacket
             text["g"] = 1;
         if (packet.Mute)
             text["z"] = 1;
+        if (packet.Movable)
+            text["b"] = 1;
+        if (packet.SeenMove != 0)
+            text["a"] = packet.SeenMove;
+        if (packet.Moves.Count > 0)
+            text["u"] = new JsonArray([.. packet.Moves.Select(move => new JsonArray(move.Role, move.Number, Short(move.Place.Left),
+                Short(move.Place.Up), Short(move.Place.Forward), Short(move.Place.Turn)))]);
         return text.ToJsonString(Plain);
     }
 
@@ -278,14 +304,35 @@ internal static partial class PairPacket
             ask = (rate, asked[1].GetInt32());
         }
         ToldQueue? queue = null;
-        if (root.TryGetProperty("q", out var told) && (queue = Queue(root, told, 1)) == null || Posing(root, 1) is not { } posing)
+        if (root.TryGetProperty("q", out var told) && (queue = Queue(root, told, 1)) == null || Mask(root, "g", 1) is not { } posing || Mask(root, "b", 1) is not { } movable)
             return null;
-        return Enum.IsDefined(stage)
-            ? new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100)) { Place = place, Can = Able(root), Ask = ask, Queue = queue, Posing = posing != 0, Mute = Muted(root) } : null;
+        var seen = root.TryGetProperty("a", out var ack) ? ack.GetInt32() : 0;
+        if (seen < 0 || !Enum.IsDefined(stage))
+            return null;
+        List<SharedMove>? moves = null;
+        if (root.TryGetProperty("u", out var requests))
+        {
+            if (requests.GetArrayLength() is < 1 or >= MaxRoles)
+                return null;
+            moves = [];
+            foreach (var request in requests.EnumerateArray())
+            {
+                if (request.GetArrayLength() != 6 || request[0].GetInt32() is not (>= 0 and < MaxRoles and var role) ||
+                    moves.Exists(move => move.Role == role) || request[1].GetInt32() is not (> 0 and var number) ||
+                    Place(request, 2) is not { } spot || !SharedMove.InReach(spot, rounded: true))
+                    return null;
+                moves.Add(new SharedMove(role, number, spot));
+            }
+        }
+        return new JoinPacket(session, stage, Clean(root.GetProperty("w").GetString(), 100))
+        {
+            Place = place, Can = Able(root), Ask = ask, Queue = queue, Posing = posing != 0, Mute = Muted(root),
+            Movable = movable != 0, SeenMove = seen, Moves = moves == null ? Array.Empty<SharedMove>() : moves,
+        };
     }
 
-    /// <summary>Who of so many is in GPose, a bit each; null for someone who isn't among them.</summary>
-    private static int? Posing(JsonElement root, int roles) => !root.TryGetProperty("g", out var told) ? 0 : told.GetInt32() is var posing && posing > 0 && posing < 1 << roles ? posing : null;
+    /// <summary>One bit per role. Null for someone who isn't among them.</summary>
+    private static int? Mask(JsonElement root, string key, int roles) => !root.TryGetProperty(key, out var told) ? 0 : told.GetInt32() is var bits && bits > 0 && bits < 1 << roles ? bits : null;
 
     /// <summary>Someone's part of the playlist; null for one that isn't sound. <paramref name="roles"/>: how many people its entries can be of.</summary>
     private static ToldQueue? Queue(JsonElement root, JsonElement node, int roles)
@@ -366,12 +413,25 @@ internal static partial class PairPacket
             pace = new Pace(paced[2].GetDouble(), rate, paced[1].GetInt64());
         }
         ToldQueue? queue = null;
-        if (root.TryGetProperty("q", out var told) && (queue = Queue(root, told, roles.Count)) == null || Posing(root, roles.Count) is not { } posing)
+        if (root.TryGetProperty("q", out var told) && (queue = Queue(root, told, roles.Count)) == null ||
+            Mask(root, "g", roles.Count) is not { } posing || Mask(root, "b", roles.Count) is not { } movable)
             return null;
+        if (root.TryGetProperty("u", out var moves))
+        {
+            if (moves.GetArrayLength() != roles.Count)
+                return null;
+            for (var i = 0; i < roles.Count; i++)
+            {
+                var number = moves[i].GetInt32();
+                if (number < 0)
+                    return null;
+                roles[i] = roles[i] with { Move = number };
+            }
+        }
         return roles.DistinctBy(role => role.Uid).Count() != roles.Count
             ? null
             : new HostPacket(session, Clean(root.GetProperty("n").GetString(), 60), Clean(root.GetProperty("m").GetString(), 60), root.GetProperty("t").GetInt64(), roles)
-                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace, Queue = queue, Posing = posing, Muted = Muted(root) };
+                { Dps = dps, Round = round, Height = height, Can = Able(root), Pace = pace, Queue = queue, Posing = posing, Muted = Muted(root), Movable = movable };
     }
 
     public static string NewSession() => Random.Shared.Next().ToString("x8", CultureInfo.InvariantCulture);

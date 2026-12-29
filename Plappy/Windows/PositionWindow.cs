@@ -16,6 +16,7 @@ internal sealed class PositionWindow : ToolWindow
     private readonly PositionGizmo gizmo;
     // Who it is on, whatever their place in the list is by now.
     private int key = int.MinValue;
+    private int? sharedRun;
 
     public PositionWindow(Director director) : base("Position###plappy-position")
     {
@@ -29,13 +30,22 @@ internal sealed class PositionWindow : ToolWindow
     {
         get
         {
+            int? run = director.SharedMovement ? director.Run : null;
+            if (run != sharedRun)
+            {
+                gizmo.End();
+                (sharedRun, key) = (run, run == null ? int.MinValue : 0);
+            }
+            if (run != null)
+                return key;
             if (director.WhoIs(key) < 0)
                 Who = 0;
             return Math.Max(0, director.WhoIs(key));
         }
         set
         {
-            if (director.KeyOf(value) is var other && other == key)
+            var other = director.SharedMovement ? value : director.KeyOf(value);
+            if (other == key)
                 return;
             // A drag doesn't go on with someone else.
             gizmo.End();
@@ -74,14 +84,17 @@ internal sealed class PositionWindow : ToolWindow
             Notice.Draw(Severity.Info, problem);
             return;
         }
-        if (director.Grouped)
+        if (director.Grouped || director.SharedMovement)
             DrawGroup();
         else
         {
             Ui.HintWrapped("Drag the arrows on your character to move, the ring to turn. Everyone sees it through Simple Heels.");
             ImGui.Spacing();
         }
-        Do(PlaceButtons.Draw(Places));
+        if (director.PickProblem(Who) is { } why)
+            Ui.HintWrapped(why);
+        else if (!director.SharedMovement || Who == 0)
+            Do(PlaceButtons.Draw(Places));
     }
 
     /// <summary>With several to move: who the gizmo is on.</summary>
@@ -90,15 +103,22 @@ internal sealed class PositionWindow : ToolWindow
         var names = director.MoveNames;
         if (Who >= names.Count)
             Who = 0;
-        Ui.HintWrapped(director.InGPose ? "Drag the arrows on a character to move, the ring to turn. Both or Everyone in the list moves them together."
+        Ui.HintWrapped(director.SharedMovement ? "Drag the arrows to move or the ring to turn. Each partner moves through their own Simple Heels. All turns the group around you."
+            : director.InGPose ? "Drag the arrows on a character to move, the ring to turn. Both or Everyone in the list moves them together."
             : "Drag the arrows on a partner to move, the ring to turn. In an animation you can move yourself too, and Both or Everyone moves you together.");
         ImGui.Spacing();
         ImGui.SetNextItemWidth(-1);
         if (names.Count == 0 || !ImGui.BeginCombo("##who", names[Who]))
             return;
         for (var i = 0; i < names.Count; i++)
+        {
+            var why = director.PickProblem(i);
+            using var disabled = Ui.Disabled(why != null);
             if (ImGui.Selectable($"{names[i]}##{i}", i == Who))
                 Who = i;
+            if (why != null)
+                Ui.Tooltip(why);
+        }
         ImGui.EndCombo();
     }
 }

@@ -17,7 +17,7 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 | --- | --- |
 | [Penumbra](https://github.com/xivdev/Penumbra) | Required: your animation mods |
 | [Slappy & Grabby](https://github.com/CandyAppleUwU/SlappyGrabby) 0.1.1934 or newer | Playing with others (you both need it), and DPS |
-| Simple Heels | Lining up so that everyone sees it, and moving yourself |
+| Simple Heels | Lining up, moving yourself and moving partners in shared animations |
 | Glamourer, Customize+ | The looks of partners Plappy adds |
 
 ## Features
@@ -29,7 +29,7 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 - **In GPose:** pick who plays each role: you, someone in the scene from your party or friend list, or a partner Plappy adds. A new partner is a copy of you, a preset (a name with a Penumbra collection, a Glamourer design and a Customize+ profile), or a character from an MCDF file. Partners stay until you remove them or leave GPose. Move them with the **Move** button or a posing plugin, and **Save places** keeps where everyone stands with the animation.
 - **Partners outside GPose:** pick **On my screen** in the roles, or the add-partner button above the tiles, to play with partners only you see. You play your role for real, they come from the same sources as in GPose, and you can bring them over, move and remove them. A partner that came with an animation leaves when it ends; one you added with the button stays until you remove them, change zones or open GPose. Slappy & Grabby's DPS works with them too.
 - **DPS:** an animation can start Slappy & Grabby's DPS and end it when it ends. Plappy picks who gives and who receives, or you set it under **Edit roles**.
-- **Position:** move and turn your character with a gizmo, and save the spot with the animation.
+- **Position** lets you move and turn with the pad, lever, dial or in-world handles. You can save your own position with the animation.
 
 ## Playing with others
 
@@ -37,7 +37,11 @@ A Dalamud plugin for partner animations. It finds the ones in your Penumbra mods
 2. Pick an animation, your role, and who takes the others.
 3. Your partner is asked, unless their **Animation Sync** permission in Slappy already answers. A DPS is asked for separately.
 
-If your partner doesn't have the mod, the sync plugin you both use sends them the animation; Plappy itself never sends a file. Moving stops the animation for everyone. Nothing plays in combat, in PvP, or while you're busy.
+While the animation plays, open **Move** and choose **Self**, a partner by name, or **All**. With several partners, **Partners** moves them together while you stay put. **All** turns the group around you. Anyone taking part can use these controls.
+
+The host and each partner you move need an updated Plappy. Partners need **Line up with Simple Heels** enabled and must be sitting, lying down or in a looping emote. Turn that setting off to prevent partners from moving you. These temporary offsets end with the animation.
+
+If your partner doesn't have the mod, the sync plugin you both use sends them the animation. Plappy itself never sends a file. Walking or jumping stops the animation for everyone. Adjusting positions with **Move** keeps it playing. Nothing plays in combat, in PvP, or while you're busy.
 
 For chair animations, stand near the seat you want. With **Use your real emotes and poses** on, each player in a chair role automatically uses `/sit`. The game picks the nearest usable seat, and Plappy lines the partners up with whoever started the animation. If you're already seated, you keep your chair.
 
@@ -49,7 +53,7 @@ People around you see the animation too, through the same sync plugins. If the g
 | --- | --- |
 | `/plappy` | Opens or closes Plappy's window: the library, or while an animation plays whichever of library and control panel you had last |
 | `/plappy stop` | Ends what plays |
-| `/plappy move` | Moves your character |
+| `/plappy move` | Opens the position controls for you and your partners |
 | `/plappy settings` | Opens the settings |
 
 ## Building

@@ -269,12 +269,26 @@ internal sealed class PlayingView
             if (i > 0 && ImGui.GetItemRectMax().X + 4 * scale + wide <= right)
                 ImGui.SameLine(0, 4 * scale);
             ImGui.PushID(i);
-            if (Chip.Draw("##who", state.Movable[i], i == state.Who, size: new Vector2(wide, 0)))
+            var why = state.PickProblems.ElementAtOrDefault(i);
+            if (Chip.Draw("##who", state.Movable[i], i == state.Who, why == null, new Vector2(wide, 0)))
                 did.Who = i;
-            // By the name without the role before it.
-            if (ImGui.IsItemHovered())
-                Ui.Tooltip(state.Movable[i] is "Both" or "Everyone" ? "Moves everyone together." : $"Moves only {state.Movable[i][(state.Movable[i].LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.");
+            if (why != null)
+                Ui.Tooltip(why);
+            else if (ImGui.IsItemHovered())
+                Ui.Tooltip(state.Movable[i] switch
+                {
+                    "Self" => "Moves only you.",
+                    "Partners" => "Moves all your partners together. You stay in place.",
+                    "All" => "Moves everyone together. Turn the group around you.",
+                    "Both" or "Everyone" => "Moves everyone together.",
+                    var name => $"Moves only {name[(name.LastIndexOf(": ", StringComparison.Ordinal) is >= 0 and var role ? role + 2 : 0)..]}.",
+                });
             ImGui.PopID();
+        }
+        if (state.PickProblems.ElementAtOrDefault(state.Who) is { } unavailable)
+        {
+            Ui.HintWrapped(unavailable);
+            return;
         }
 
         var (pad, lever, icon) = (MathF.Round(Pad * scale), MathF.Round(28 * scale), MathF.Round(30 * scale));
@@ -293,7 +307,11 @@ internal sealed class PlayingView
         var (count, between) = (PlaceButtons.Icons(state.Places) + 1, 3 * scale);
         var button = new Vector2(icon, MathF.Floor((pad - between * (count - 1)) / count));
         ImGui.SetCursorScreenPos(new Vector2(right - icon, at.Y));
-        did.Place = PlaceButtons.DrawIcons(state.Places, button, between);
+        // A partner's saved places belong to them. Only offer personal actions with Self picked.
+        if (state.PickProblems.Length == 0 || state.Who == 0)
+            did.Place = PlaceButtons.DrawIcons(state.Places, button, between);
+        else
+            button.Y = icon;
         ImGui.SetCursorScreenPos(new Vector2(right - icon, at.Y + pad - button.Y));
         if (Chip.Draw("##handles", string.Empty, state.Handles, size: button, icon: FontAwesomeIcon.Cube))
             did.Handles = true;
