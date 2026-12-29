@@ -20,10 +20,11 @@ internal static class FancySlider
     }
 
     /// <summary>
-    /// True in each frame the value changed: dragged in whole percents, or put back to 100 % with a right-click. The item width sets its length.
+    /// True in each frame the value changed: dragged in whole percents, or reset with a right-click. The item width sets its length.
     /// A small one is for a row with other things and has no bubble. It is the last item afterwards, so <c>IsItemActive</c> tells whether it is dragged.
     /// </summary>
-    public static bool Draw(string id, ref float value, float min, float max, bool enabled = true, bool small = false, Vector4? from = null, Vector4? to = null)
+    public static bool Draw(string id, ref float value, float min, float max, bool enabled = true, bool small = false, Vector4? from = null, Vector4? to = null,
+        float reset = Normal)
     {
         var palette = Theme.Current.Palette;
         var scale = Theme.Current.Metrics.Scale;
@@ -44,11 +45,11 @@ internal static class FancySlider
         if (held)
         {
             next = MathF.Round((min + Math.Clamp((ImGui.GetIO().MousePos.X - first) / (last - first), 0, 1) * (max - min)) * 100) / 100;
-            if (MathF.Abs(next - Normal) <= Catch)
+            if (Normal > min && Normal < max && MathF.Abs(next - Normal) <= Catch)
                 next = Normal;
         }
         else if (enabled && ImGui.IsItemClicked(ImGuiMouseButton.Right))
-            next = Normal;
+            next = reset;
         var changed = next != value;
         value = next;
 

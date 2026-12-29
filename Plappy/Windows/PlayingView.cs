@@ -314,15 +314,16 @@ internal sealed class PlayingView
     {
         var start = ImGui.GetCursorScreenPos();
         var available = ImGui.GetContentRegionAvail().X;
-        var widest = ImGui.CalcTextSize("200 %").X;
+        var widest = ImGui.CalcTextSize(FancySlider.Percent(Configuration.MaxMoveSensitivity)).X;
         ImGui.SetNextItemWidth(available - widest - 6 * Theme.Current.Metrics.Scale);
         var value = state.Sensitivity;
-        if (FancySlider.Draw("##sensitivity", ref value, .1f, 2, small: true))
+        if (FancySlider.Draw("##sensitivity", ref value, Configuration.MinMoveSensitivity, Configuration.MaxMoveSensitivity,
+                small: true, reset: Configuration.DefaultMoveSensitivity))
             did.Sensitivity = value;
         // A right-click sets it too, and is never a release.
         did.SensitivitySet = ImGui.IsItemDeactivated() || did.Sensitivity != null && !ImGui.IsItemActive();
         if (!ImGui.IsItemActive())
-            Ui.Tooltip("How far the pad, the lever and the dial move and turn. Right-click for 100 %.");
+            Ui.Tooltip("How far the pad, the lever and the dial move and turn. Right-click for 30 %.");
         var percent = FancySlider.Percent(value);
         var middle = (ImGui.GetItemRectMin().Y + ImGui.GetItemRectMax().Y) / 2;
         ImGui.GetWindowDrawList().AddText(new Vector2(MathF.Round(start.X + available - ImGui.CalcTextSize(percent).X), MathF.Round(middle - ImGui.GetTextLineHeight() / 2)),

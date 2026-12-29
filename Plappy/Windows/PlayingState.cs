@@ -47,8 +47,8 @@ internal sealed class PlayingState
     /// <summary>Where that one looks on the screen from above, in radians clockwise from away from the camera.</summary>
     public float Facing { get; set; }
 
-    /// <summary>How far the pad, the lever and the dial move and turn: 1 is their usual.</summary>
-    public float Sensitivity { get; set; } = 1;
+    /// <summary>How far the pad, lever and dial move and turn, as a fraction of full travel.</summary>
+    public float Sensitivity { get; set; } = Configuration.DefaultMoveSensitivity;
 
     /// <summary>Why nobody can be moved, or null.</summary>
     public string? MoveProblem { get; set; }

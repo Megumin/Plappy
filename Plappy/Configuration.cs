@@ -6,6 +6,7 @@ namespace Plappy;
 public sealed class Configuration : IPluginConfiguration
 {
     public const float MinTile = 110, MaxTile = 260;
+    public const float MinMoveSensitivity = .1f, DefaultMoveSensitivity = .3f, MaxMoveSensitivity = 1;
 
     public int Version { get; set; } = 1;
 
@@ -40,8 +41,12 @@ public sealed class Configuration : IPluginConfiguration
     /// </summary>
     public Dictionary<string, int> FolderPeople { get; set; } = [];
 
-    /// <summary>How far the panel's pad, lever and dial move and turn: 1 is their usual.</summary>
-    public float MoveSensitivity { get; set; } = 1;
+    /// <summary>How far the panel's pad, lever and dial move and turn, as a fraction of full travel.</summary>
+    public float MoveSensitivity
+    {
+        get;
+        set => field = Math.Clamp(value, MinMoveSensitivity, MaxMoveSensitivity);
+    } = DefaultMoveSensitivity;
 
     /// <summary>The Glamourer design a copy of you wears; empty for the look it was copied with.</summary>
     public Guid Design { get; set; }
