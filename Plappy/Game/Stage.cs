@@ -28,6 +28,9 @@ internal sealed class Participant
     /// <summary>The role's clip that plays on, with its part.</summary>
     public required string Key { get; init; }
 
+    private bool? chair;
+    public bool Chair => chair ??= AnimPaths.PoseOf(Key).Posture == Posture.Chair;
+
     public Placement Place { get; set; }
 
     public float Lead { get; init; }
@@ -75,8 +78,30 @@ internal sealed class Participant
     /// <summary>Their clip as a ground pose, for when they sit on the ground instead (<see cref="GroundSit"/>); null when they don't.</summary>
     public string? Ground { get; set; }
 
-    /// <summary>Whether <see cref="Ground"/> is settled: once, before their files go on.</summary>
-    public bool GroundAsked { get; set; }
+    private Vector3? seat;
+    public Vector3 SeatOffset => seat ?? default;
+
+    /// <summary>
+    /// The chair's part of DrawOffset, in the actor's facing. Simple Heels adds its own part inside SetDrawOffset.
+    /// As in Instant Edit, measure that with a zero base once and restore the game's base in the same frame.
+    /// </summary>
+    public unsafe void NoteSeat(Character* character)
+    {
+        if (character == null || OwnEmote.Current(character) != Posture.Chair)
+        {
+            seat = null;
+            return;
+        }
+        Vector3 drawn = character->GameObject.DrawOffset;
+        if (seat != null || drawn == default || character->GameObject.DrawObject == null)
+            return;
+        character->GameObject.SetDrawOffset(0, 0, 0);
+        var offset = drawn - (Vector3)character->GameObject.DrawOffset;
+        character->GameObject.SetDrawOffset(offset.X, offset.Y, offset.Z);
+        seat = offset;
+    }
+
+    public unsafe Vector3 Origin(Character* character, float yaw) => ChairSit.Origin(character->GameObject.Position, SeatOffset, yaw);
 
     public Readiness State { get; set; }
 
@@ -194,29 +219,35 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
     }
 
     /// <summary>
-    /// The spot the others are placed from: where the host stands, at the height their shoes give them. Where Simple Heels has them drawn
+    /// The spot the others are placed from: where the host stands or sits, at the height their shoes give them. Where Simple Heels has them drawn
     /// doesn't count, so moving themselves moves nobody else. <paramref name="height"/> is what the host tells; an older Plappy tells none, and
     /// goes by where the host is drawn.
     /// </summary>
-    public static Vector3? Anchor(Character* host, float? height, out float yaw)
+    public Vector3? Anchor(Participant first, float? height, out float yaw)
     {
-        if (Place(host, out yaw) is not { } drawn || height is not { } shoes)
-            return Place(host, out yaw);
+        var host = player.At(first.Index);
+        var drawn = Place(host, out yaw);
+        // The invitation's distance check comes before the first measurement of an existing seat.
+        if (drawn == null || height is not { } shoes || first.State == Readiness.NoFile && first.Chair && OwnEmote.Current(host) == Posture.Chair)
+            return drawn;
         yaw = host->GameObject.Rotation;
-        // No offset at all: Simple Heels isn't at work on them here, so their shoes don't raise them either.
+        // No offset beyond the seat: Simple Heels isn't raising them here.
         Vector3 offset = host->GameObject.DrawOffset;
-        return (Vector3)host->GameObject.Position + new Vector3(0, offset == default ? 0 : shoes, 0);
+        return first.Origin(host, yaw) + new Vector3(0, offset == first.SeatOffset ? 0 : shoes, 0);
     }
 
     private static float Yaw(Quaternion rotation) => MathF.Atan2(2 * (rotation.W * rotation.Y + rotation.X * rotation.Z), 1 - 2 * (rotation.Y * rotation.Y + rotation.X * rotation.X));
 
-    /// <summary>Gets everyone's files on, one step a tick; call until <see cref="Ready"/>.</summary>
-    public void Prepare(long now)
+    /// <summary>Gets everyone's files on, one step a tick. No ground copies in GPose, no real Sit with real emotes off.</summary>
+    public void Prepare(long now, GroundSit? ground, OwnEmote? emote)
     {
         if (Refresh(now) || Unfit())
             return;
         foreach (var person in people)
         {
+            if (ground != null && person.Cast == null && (person.You || person == people[0]) &&
+                person.Index >= 0 && person.Chair && person.State is Readiness.Drawing or Readiness.Ready)
+                person.NoteSeat(player.At(person.Index));
             if (person.Index < 0 || person.Files == null || person.State is Readiness.Ready or Readiness.Failed)
                 continue;
             if (person.State == Readiness.NoFile)
@@ -229,6 +260,15 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
                 {
                     (person.State, person.Problem) = (Readiness.Failed, unsafeNow);
                     continue;
+                }
+                // Each client asks only for its own seat. Wait for Sit to pick the posture before choosing the ground copy.
+                if (ground != null && person.Cast == null && (!person.You || emote != null))
+                {
+                    var character = player.At(person.Index);
+                    if (person.You && person.Chair && !emote!.Chair.Settled(OwnEmote.Current(character), now, OwnEmote.TrySit))
+                        continue;
+                    if (ground.Needed(character, person.Key, person.You))
+                        person.Ground = ground.Copy(person.Files.Main);
                 }
                 if (Put(person) is not { } changed)
                 {
@@ -573,7 +613,7 @@ internal sealed unsafe class Stage(EmoteBook book, PenumbraLink penumbra, OwedRe
     /// </summary>
     public void PlaceAll(Participant host, float? height, bool heels, bool turnYou, long now)
     {
-        if (Anchor(player.At(host.Index), height, out var hostYaw) is not { } at)
+        if (Anchor(host, height, out var hostYaw) is not { } at)
             return;
         foreach (var person in people)
         {

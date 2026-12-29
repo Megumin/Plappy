@@ -36,7 +36,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <param name="Added">Those of them that came for this animation.</param>
     private sealed record Casting(PairAnimation Animation, IReadOnlyList<CastPick> Picks, DpsPlan? Plan, string[] Names, CastActor?[] Partners, List<CastActor> Added);
 
-    // Moving farther than this from where it began ends it. An emote or Simple Heels never moves you.
+    // Moving farther than this from where it began ends it. Sit can move the starting spot onto a chair.
     private const float MovedAway = .1f;
     private const long FailureShown = 4000, CarrierRepeat = 9000, FindRepeat = 1500, SendRetry = 6000, HeightRepeat = 500, HoldTime = 5000, DrawLimit = 10_000;
     // Slappy is back at its relay within 2 to 4 seconds, and names everyone again a little later.
@@ -506,7 +506,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             making.Add(person);
             if (how != Kind.Shared)
                 continue;
-            if (peer != null && Stage.Anchor(player.At(you), 0, out var yaw) is { } at && Stage.Place(player.At(peer.Index), out _) is { } there &&
+            if (peer != null && making.Anchor(making.People[0], 0, out var yaw) is { } at && Stage.Place(player.At(peer.Index), out _) is { } there &&
                 Vector3.Distance(there, LineUp.Spot(at, yaw, person.Place).At) > LineUp.Reach)
                 return new Refusal($"{peer.Name} is too far away. Stand closer together first.", Cause.Passing);
             if (ModLibrary.Hash(files.Main) is not { } hash)
@@ -604,7 +604,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             log.Information($"{what} took {took:0} ms.");
     }
 
-    // Away from where it began. An emote or Simple Heels never moves you.
+    // Away from where it began, regardless of where Simple Heels draws you.
     private bool Moved => Vector3.Distance(player.At(0)->GameObject.Position, began) > MovedAway;
 
     /// <summary>Begins with a cast, with everyone there; why not, or null.</summary>
@@ -842,6 +842,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             Finish(busy, true, "Your partner is busy.");
             return;
         }
+        if (YouPlay && own!.Chair.Pending && own.Chair.Snapped(OwnEmote.Current(player.At(0)), keys.Pressed))
+            began = player.At(0)->GameObject.Position;
         if (YouPlay && (Moved || player.Holds(0) && keys.Pressed))
         {
             Finish("Stopped: you moved.", tell: "Your partner moved.");
@@ -857,9 +859,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         var go = session == null || (session.Host ? session.Settled : LookedUp(on));
         if (go)
         {
-            SitDown(on);
             var began = Stopwatch.GetTimestamp();
-            on.Prepare(now);
+            on.Prepare(now, kind == Kind.GPose ? null : ground, ownFailed || !config.RealEmotes ? null : own);
             Slow("Putting the animation's files on", began);
         }
         if (on.People.FirstOrDefault(person => person.State == Readiness.Failed && (person.You || kind != Kind.Shared)) is { } failed)
@@ -1058,21 +1059,6 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
     /// <summary>What you really do for the role: its own emote or pose, or the ground sit that stands in for it.</summary>
     private static string OwnKey(Participant you) => you.Ground != null ? GroundSit.Key : you.Key;
 
-    /// <summary>Settles who takes the ground sit, before their files go on. Not in GPose, nor for a partner of the cast's: nobody else sees them.</summary>
-    private void SitDown(Stage on)
-    {
-        if (kind == Kind.GPose)
-            return;
-        foreach (var person in on.People)
-        {
-            if (person.GroundAsked || person.Cast != null || person.Files is not { } files || person.Index < 0 || ActorPlayer.Skeleton(player.At(person.Index)) == null)
-                continue;
-            person.GroundAsked = true;
-            if ((!person.You || config.RealEmotes) && ground.Needed(player.At(person.Index), person.Key, person.You))
-                person.Ground = ground.Copy(files.Main);
-        }
-    }
-
     /// <summary>A numbered pose takes a moment to reach, so it is done before the start; whether you are in it, or never will be.</summary>
     private bool Posed(Participant you, long now)
     {
@@ -1092,7 +1078,8 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
         if (moving || lineUpFailed || session is not { Host: false } || !config.LineUp || lineUp == null && !heels.Ready)
             return true;
         var you = on.You!;
-        if (!startedOn && (linedUp || AnimPaths.PoseOf(OwnKey(you)).Posture == Posture.Emote))
+        // A chair can move the host after we first lined up. Follow it through the countdown too.
+        if (!startedOn && (linedUp && !on.People[0].Chair || AnimPaths.PoseOf(OwnKey(you)).Posture == Posture.Emote))
             return true;
         if (startedOn && !Wanted(you) && you.Detour == null)
             return false;
@@ -1106,7 +1093,7 @@ internal sealed unsafe partial class Director(Configuration config, LibraryStore
             return false;
         lineUp ??= new LineUp();
         var (spot, turn) = LineUp.Spot(hostAt, hostYaw, you.Place);
-        switch (lineUp.Next(character->GameObject.Position, at, yaw, character->GameObject.Rotation, spot, turn, now))
+        switch (lineUp.Next(you.Origin(character, yaw), at, yaw, character->GameObject.Rotation, spot, turn, now))
         {
             case LineUpStep.Send:
                 PutOffset(lineUp.Offset, lineUp.Turn);

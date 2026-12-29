@@ -9,21 +9,29 @@ namespace Plappy.Game;
 
 /// <summary>
 /// Gets your own character into an emote or a numbered pose the way you would yourself, so everyone around sees it: the emote, or sitting down
-/// and changing the pose to the right one. A chair or a bed has to be yours already: the game sits you on the ground without one. Framework
-/// thread only.
+/// and changing the pose to the right one. Sit lets the game pick the nearest chair. Framework thread only.
 /// </summary>
 internal sealed unsafe class OwnEmote(EmoteBook book)
 {
-    private const ushort GroundSit = 52, ChangePose = 90;
+    private const ushort Sit = 50, GroundSit = 52, ChangePose = 90;
     private const byte OnGround = 1, OnChair = 2, InBed = 3;
-    // A step's animation starts within this; the game itself refuses emotes that come faster.
-    private const long StepTime = 900;
     private const int MaxSteps = 12;
 
     private long next;
     private int steps;
 
     private readonly EmoteStart start = new();
+    public ChairSit Chair { get; } = new();
+
+    /// <summary>Ask for a chair the way /sit does, including its fallback to the ground.</summary>
+    public static bool TrySit()
+    {
+        var agent = AgentEmote.Instance();
+        if (agent == null || !agent->CanUseEmote(Sit))
+            return false;
+        agent->ExecuteEmote(Sit, null, false, false);
+        return true;
+    }
 
     /// <summary>Whether the game was just asked for this emote and needs time to start it.</summary>
     public bool Ask(string key, bool showing, long now)
@@ -49,7 +57,7 @@ internal sealed unsafe class OwnEmote(EmoteBook book)
         var agent = AgentEmote.Instance();
         if (agent == null || steps++ >= MaxSteps)
             return false;
-        next = now + StepTime;
+        next = now + ChairSit.StepTime;
         var (posture, number) = AnimPaths.PoseOf(key);
         // The mode changes at once, and the pose can be changed while the character still sits down.
         if (Current(you) == posture)

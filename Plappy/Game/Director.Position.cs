@@ -149,7 +149,7 @@ internal sealed unsafe partial class Director
         if (OwnMoveProblem != null || client.IsGPosing)
             return;
         var you = player.At(0);
-        Vector3 stands = you->GameObject.Position;
+        Vector3 stands = stage?.You?.Origin(you, yaw) ?? (Vector3)you->GameObject.Position;
         var from = Joined && Host(out _) is { } host ? host : stands;
         if (Vector3.Distance(at, from) is > LineUp.Reach and var far)
             at = from + (at - from) * LineUp.Reach / far;
@@ -178,7 +178,7 @@ internal sealed unsafe partial class Director
             TakeOffset(true);
         if (Joined && Stage.Place(player.At(0), out var yaw) is { } at)
         {
-            var (offset, turn) = config.LineUp ? LineUp.Shift(player.At(0)->GameObject.Position, player.At(0)->GameObject.Rotation, at, yaw) : default;
+            var (offset, turn) = config.LineUp ? LineUp.Shift(stage!.You!.Origin(player.At(0), yaw), player.At(0)->GameObject.Rotation, at, yaw) : default;
             Stand(givenSpot, offset, turn);
         }
     }
@@ -193,7 +193,7 @@ internal sealed unsafe partial class Director
     }
 
     /// <summary>The spot everyone who joined is placed from.</summary>
-    private Vector3? Host(out float yaw) => Stage.Anchor(player.At(stage!.People.First(person => person.Uid == session!.HostUid).Index), session!.Packet.Height, out yaw);
+    private Vector3? Host(out float yaw) => stage!.Anchor(stage.People[0], session!.Packet.Height, out yaw);
 
     /// <summary>The height your shoes give you in what you play now, which the others are told.</summary>
     private float ShoeHeight()
@@ -213,7 +213,8 @@ internal sealed unsafe partial class Director
         else
         {
             // As the game has it, so what was set with Simple Heels' own window counts too.
-            var offset = LineUp.Clamp((Vector3)player.At(0)->GameObject.DrawOffset - new Vector3(0, ShoeHeight(), 0));
+            var you = player.At(0);
+            var offset = LineUp.Clamp((Vector3)you->GameObject.DrawOffset - stage!.You!.SeatOffset - new Vector3(0, ShoeHeight(), 0));
             place = new Placement(offset.X, offset.Y, offset.Z, LineUp.Wrap(yaw - player.At(0)->GameObject.Rotation) * 180 / MathF.PI);
         }
         library.Edit(playing.Id, note => (Joined ? note.Spots : note.Offsets)[playing.Role] = place);
